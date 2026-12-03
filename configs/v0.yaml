@@ -1,0 +1,13 @@
+# v0 datasets: train on ER graphs with n in [8, 16], test in distribution and at larger sizes.
+# Each split has its own seed; record i of a split depends only on (seed, i).
+algorithms: [bfs, bellman_ford]
+shard_size: 5000
+
+splits:
+  train:     {family: er, n: [8, 16], w_range: [0.0, 1.0], count: 20000, seed: 1000}
+  val:       {family: er, n: 16,      w_range: [0.0, 1.0], count: 1000,  seed: 2000}
+  test_id:   {family: er, n: 16,      w_range: [0.0, 1.0], count: 1000,  seed: 3000}
+  test_n32:  {family: er, n: 32,      w_range: [0.0, 1.0], count: 1000,  seed: 3032}
+  test_n64:  {family: er, n: 64,      w_range: [0.0, 1.0], count: 1000,  seed: 3064}
+  test_n128: {family: er, n: 128,     w_range: [0.0, 1.0], count: 500,   seed: 3128}
+  test_n256: {family: er, n: 256,     w_range: [0.0, 1.0], count: 200,   seed: 3256}
