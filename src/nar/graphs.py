@@ -130,14 +130,14 @@ def sample_graph(
     return G
 
 
-def edge_arrays(G: nx.Graph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def edge_arrays(G: nx.Graph, weight: str = "w") -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Directed edge arrays with both directions of every undirected edge.
 
     Returns ``(senders, receivers, weights)``, each of length ``2 * E``, sorted by
-    ``(sender, receiver)``. Weights default to 1.0 if an edge has no ``"w"``.
+    ``(sender, receiver)``. Weights default to 1.0 if an edge has no ``weight`` attribute.
     """
     rows = []
-    for u, v, w in G.edges(data="w", default=1.0):
+    for u, v, w in G.edges(data=weight, default=1.0):
         rows.append((u, v, w))
         rows.append((v, u, w))
     rows.sort()
