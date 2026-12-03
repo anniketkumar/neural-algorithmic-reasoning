@@ -128,3 +128,21 @@ def sample_graph(
     G.graph["family"] = family
     G.graph["retries"] = retries
     return G
+
+
+def edge_arrays(G: nx.Graph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Directed edge arrays with both directions of every undirected edge.
+
+    Returns ``(senders, receivers, weights)``, each of length ``2 * E``, sorted by
+    ``(sender, receiver)``. Weights default to 1.0 if an edge has no ``"w"``.
+    """
+    rows = []
+    for u, v, w in G.edges(data="w", default=1.0):
+        rows.append((u, v, w))
+        rows.append((v, u, w))
+    rows.sort()
+    if not rows:
+        empty_i = np.zeros(0, dtype=np.int64)
+        return empty_i, empty_i.copy(), np.zeros(0, dtype=np.float64)
+    s, r, w = zip(*rows, strict=True)
+    return np.array(s, dtype=np.int64), np.array(r, dtype=np.int64), np.array(w, dtype=np.float64)
