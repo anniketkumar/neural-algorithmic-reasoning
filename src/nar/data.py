@@ -11,6 +11,11 @@ Each record becomes one ``NARData`` object for one algorithm. Conventions:
 * Hints are padded to ``T_pad`` by repeating the final state. Once an algorithm has
   converged another step changes nothing, so the repeated state is the correct target.
 * Bellman-Ford distances that are ``inf`` (not reached yet) become 0 with a mask of 0.
+* ``hint_parent_valid`` (M, T_pad) marks, per edge u -> v and step, whether "u is v's
+  parent" counts as correct. For Bellman-Ford (continuous weights, so shortest paths are
+  unique) that is exactly the v0 parent. For BFS about 40% of nodes have several
+  equally short parents; v0 picks the lowest id, but node ids are not model inputs, so
+  that choice is unlearnable. Any neighbour one layer closer to the source is accepted.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ ALGOS = ("bfs", "bellman_ford")
 
 # Per-node hint tensors of shape (n, T_pad): concatenate along nodes, not along time.
 _NODE_FIRST = {"hint_parent_index", "hint_reached", "hint_dist", "hint_dist_mask"}
+# hint_parent_valid and parent_valid are per edge; PyG already concatenates those on dim 0.
 
 
 class NARData(Data):
@@ -75,6 +81,8 @@ def record_to_data(rec: dict, algo: str, T_pad: int | None = None) -> NARData:
         T=torch.tensor([T]),
         num_nodes=n,
     )
+    data.hint_parent_valid = _valid_parents(rec, algo, edge_index, T_pad)
+    data.parent_valid = data.hint_parent_valid[:, -1].clone()
     if algo == "bfs":
         data.hint_reached = _pad_steps(rec["bfs/hints/reached"].float(), T_pad)
     else:
@@ -83,6 +91,22 @@ def record_to_data(rec: dict, algo: str, T_pad: int | None = None) -> NARData:
         data.hint_dist = _pad_steps(torch.where(finite, dist, torch.zeros_like(dist)), T_pad)
         data.hint_dist_mask = _pad_steps(finite.float(), T_pad)
     return data
+
+
+def _valid_parents(rec: dict, algo: str, edge_index: torch.Tensor, T_pad: int) -> torch.Tensor:
+    """(M, T_pad) bool: is edge u -> v an acceptable "parent of v" at step t?"""
+    src, dst = edge_index
+    parent = _pad_steps(rec[f"{algo}/hints/parent"].long(), T_pad)  # (n, T_pad)
+    if algo == "bellman_ford":
+        return src.unsqueeze(1) == parent[dst]  # exactly the v0 parent
+    # BFS: depth[v] = the step at which v is first reached (its BFS distance).
+    depth = rec["bfs/hints/reached"].argmax(dim=0)  # (n,)
+    steps = torch.arange(T_pad).unsqueeze(0)  # (1, T_pad)
+    is_loop = (src == dst).unsqueeze(1)
+    not_yet = depth[dst].unsqueeze(1) > steps  # v not reached by step t
+    is_source = (dst == rec["source"]).unsqueeze(1)
+    one_closer = (depth[src] == depth[dst] - 1).unsqueeze(1)
+    return (is_loop & (not_yet | is_source)) | (~is_loop & ~not_yet & ~is_source & one_closer)
 
 
 class NARDataset(Dataset):

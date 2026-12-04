@@ -12,21 +12,34 @@ from nar.model import NARModel
 EI = torch.tensor([[0, 1, 0, 1], [1, 0, 0, 1]])
 
 
+def _valid(*edges):
+    v = torch.zeros(4, dtype=torch.bool)
+    v[list(edges)] = True
+    return v
+
+
 def test_pointer_loss_zero_when_certain_and_right():
-    # Node 0 is the source (parent 0), node 1's parent is 0.
+    # Node 0 is the source (self-loop, edge 2), node 1's parent is 0 (edge 0).
     log_p = torch.tensor([0.0, -50.0, 0.0, -50.0])  # P=1 on 0->1 and 0->0
-    assert pointer_loss(log_p, EI, torch.tensor([0, 0])).item() == pytest.approx(0.0)
+    assert pointer_loss(log_p, EI, _valid(0, 2)).item() == pytest.approx(0.0)
 
 
 def test_pointer_loss_uniform_is_log_choices():
     log_p = torch.full((4,), math.log(0.5))  # each node has 2 incoming edges
-    assert pointer_loss(log_p, EI, torch.tensor([0, 0])).item() == pytest.approx(math.log(2))
+    assert pointer_loss(log_p, EI, _valid(0, 2)).item() == pytest.approx(math.log(2))
 
 
 def test_pointer_loss_picks_the_target_edge():
     log_p = torch.tensor([-1.0, -2.0, -3.0, -4.0])
     # Targets: node 0 <- 1 (edge 1->0, log -2), node 1 <- 1 (self-loop 1->1, log -4).
-    assert pointer_loss(log_p, EI, torch.tensor([1, 1])).item() == pytest.approx(3.0)
+    assert pointer_loss(log_p, EI, _valid(1, 3)).item() == pytest.approx(3.0)
+
+
+def test_pointer_loss_sums_probability_over_valid_parents():
+    # Node 1 accepts both incoming edges (0->1 and 1->1), so it pays nothing.
+    log_p = torch.tensor([math.log(0.3), 0.0, -50.0, math.log(0.7)])
+    loss = pointer_loss(log_p, EI, _valid(0, 3, 1))
+    assert loss.item() == pytest.approx(0.0, abs=1e-6)
 
 
 def test_reached_loss():
@@ -44,8 +57,10 @@ def test_dist_loss_ignores_masked_nodes():
     assert dist_loss(pred, target, torch.zeros(3)).item() == 0.0
 
 
-def test_parent_accuracy():
-    assert parent_accuracy(torch.tensor([0, 1, 2, 2]), torch.tensor([0, 1, 2, 3])) == 0.75
+def test_parent_accuracy_accepts_any_valid_parent():
+    # Node 0 predicts 1 (valid via edge 1->0), node 1 predicts 0 (not valid).
+    assert parent_accuracy(torch.tensor([1, 0]), EI, _valid(1, 3)) == 0.5
+    assert parent_accuracy(torch.tensor([1, 0]), EI, _valid(1, 0)) == 1.0
 
 
 CFG = {

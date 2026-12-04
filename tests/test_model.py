@@ -169,3 +169,16 @@ def test_bad_steps_and_algo():
         NARModel("dfs")
     with pytest.raises(ValueError):
         NARModel("bfs", h=H)(None, 0)
+
+
+def test_first_step_sees_neighbour_inputs():
+    # With a zero starting state, one step must already carry the sender's inputs
+    # (e.g. "I am the source") to its neighbours; otherwise every hint lags one hop.
+    torch.manual_seed(0)
+    proc = Processor(H, "max")
+    _, z, e, ei = _toy()
+    hid0 = torch.zeros_like(z)
+    z2 = z.clone()
+    z2[0] += 5.0
+    torch.testing.assert_close(proc(hid0, z, e, ei)[2:], proc(hid0, z2, e, ei)[2:])
+    assert not torch.allclose(proc(hid0, z, e, ei)[1], proc(hid0, z2, e, ei)[1])

@@ -46,8 +46,11 @@ class Processor(nn.Module):
         if aggr not in AGGREGATIONS:
             raise ValueError(f"aggr must be one of {AGGREGATIONS}, got {aggr!r}")
         self.aggr = aggr
-        # Message from u to v sees: sender state, receiver state, receiver inputs, edge.
-        self.msg = mlp(4 * h, h, h)
+        # Message from u to v sees both ends' states and inputs, plus the edge. The
+        # sender's inputs matter: the hidden state starts at zero, so without z[src] the
+        # first step could not tell a node that its neighbour is the source, and every
+        # prediction would lag the algorithm by one hop.
+        self.msg = mlp(5 * h, h, h)
         # New state of v sees: old state, inputs, aggregated messages.
         self.upd = mlp(3 * h, h, h)
 
@@ -58,7 +61,7 @@ class Processor(nn.Module):
 
         # 1. Message: one vector per edge. hid[src] copies each sender's state onto its
         #    edges ("gather"), exactly like dist[senders] in the v0 Bellman-Ford code.
-        m = self.msg(torch.cat([hid[src], hid[dst], z[dst], e], dim=-1))  # (M, h)
+        m = self.msg(torch.cat([hid[src], z[src], hid[dst], z[dst], e], dim=-1))  # (M, h)
 
         # 2. Aggregate: combine all messages arriving at each node, elementwise, with an
         #    order-independent reduction ("scatter-reduce", like np.minimum.at in v0).

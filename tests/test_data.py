@@ -127,3 +127,39 @@ def test_loader_seeded_shuffle_is_reproducible(root):
 def test_bad_algo(root):
     with pytest.raises(ValueError):
         record_to_data(load_split(root, "train")[0], "dijkstra")
+
+
+def test_bfs_valid_parents_include_v0_choice_and_all_ties(root):
+    import networkx as nx
+
+    for rec in load_split(root, "train"):
+        d = record_to_data(rec, "bfs")
+        src, dst = d.edge_index
+        G = nx.Graph(rec["edge_index"].T.tolist())
+        dist = nx.single_source_shortest_path_length(G, rec["source"])
+        for t in range(d.hint_parent_valid.shape[1]):
+            valid = d.hint_parent_valid[:, t]
+            for v in range(d.num_nodes):
+                chosen = {int(u) for u in src[(dst == v) & valid]}
+                assert int(d.hint_parent_index[v, t]) in chosen  # v0's pick is accepted
+                if v == rec["source"] or dist[v] > t:
+                    assert chosen == {v}
+                else:
+                    assert chosen == {u for u in G.neighbors(v) if dist[u] == dist[v] - 1}
+
+
+def test_bellman_ford_valid_parent_is_unique(root):
+    for rec in load_split(root, "train"):
+        d = record_to_data(rec, "bellman_ford")
+        dst = d.edge_index[1]
+        for t in range(d.hint_parent_valid.shape[1]):
+            counts = torch.bincount(dst[d.hint_parent_valid[:, t]], minlength=d.num_nodes)
+            assert (counts == 1).all()
+
+
+def test_valid_masks_batch_along_edges(root):
+    recs = load_split(root, "train")[:2]
+    a, b = (record_to_data(r, "bfs", 8) for r in recs)
+    batch = Batch.from_data_list([a, b])
+    assert batch.hint_parent_valid.shape == (a.edge_index.shape[1] + b.edge_index.shape[1], 8)
+    assert torch.equal(batch.parent_valid[a.edge_index.shape[1] :], b.parent_valid)

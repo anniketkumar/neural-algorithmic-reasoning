@@ -1,0 +1,13 @@
+# v1 baseline: max aggregation, hints as targets only, no teacher forcing.
+# Command-line flags override any value here.
+data: data/v0          # output of: python -m nar.generate --config configs/v0.yaml --out data/v0
+train_split: train
+val_split: val
+hidden: 128
+aggr: max
+batch_size: 32
+epochs: 20
+lr: 0.001
+grad_clip: 1.0
+seed: 0
+max_train_graphs: null # set a number for quick experiments, e.g. 2000

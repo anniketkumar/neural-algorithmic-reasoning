@@ -9,21 +9,23 @@ from __future__ import annotations
 
 import torch
 import torch.nn.functional as F
+from torch_geometric.utils import scatter
 
 
 def pointer_loss(
-    log_p: torch.Tensor, edge_index: torch.Tensor, target_parent: torch.Tensor
+    log_p: torch.Tensor, edge_index: torch.Tensor, valid: torch.Tensor
 ) -> torch.Tensor:
-    """Cross-entropy of parent pointers.
+    """Cross-entropy of parent pointers, allowing several correct parents.
 
-    ``log_p`` (M,) holds log P(parent of v = u) for every edge u -> v, ``target_parent``
-    (N,) the true parent of every node. Each node has exactly one incoming edge from its
-    true parent (its self-loop when it has no parent), so we pick those edges and average
-    minus their log-probabilities over nodes.
+    ``log_p`` (M,) holds log P(parent of v = u) for every edge u -> v and ``valid`` (M,)
+    marks the edges that count as a correct parent (at least one per node). The loss is
+    minus the log of the total probability a node puts on its valid parents, averaged
+    over nodes. With exactly one valid edge per node this is ordinary cross-entropy.
     """
-    src, dst = edge_index
-    is_target = src == target_parent[dst]  # (M,), exactly one True per node
-    return -log_p[is_target].mean()
+    dst = edge_index[1]
+    n = int(dst.max()) + 1
+    p_valid = scatter(log_p.exp() * valid.float(), dst, dim=0, dim_size=n, reduce="sum")
+    return -p_valid.clamp_min(1e-12).log().mean()
 
 
 def reached_loss(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -51,7 +53,7 @@ def total_loss(
     hint = preds[0]["parent_log_p"].new_zeros(())
     for t, p in enumerate(preds):
         k = min(t + 1, T_pad - 1)  # hint index this prediction is compared with
-        lp = pointer_loss(p["parent_log_p"], batch.edge_index, batch.hint_parent_index[:, k])
+        lp = pointer_loss(p["parent_log_p"], batch.edge_index, batch.hint_parent_valid[:, k])
         if algo == "bfs":
             ln = reached_loss(p["reached_logit"], batch.hint_reached[:, k])
         else:
@@ -60,7 +62,7 @@ def total_loss(
         parts["hint_parent"] += lp.item()
         parts["hint_node"] += ln.item()
     hint = hint / len(preds)
-    out = pointer_loss(preds[-1]["parent_log_p"], batch.edge_index, batch.parent_index)
+    out = pointer_loss(preds[-1]["parent_log_p"], batch.edge_index, batch.parent_valid)
     parts = {k: v / len(preds) for k, v in parts.items()}
     parts["output"] = out.item()
     loss = hint + out
@@ -68,6 +70,18 @@ def total_loss(
     return loss, parts
 
 
-def parent_accuracy(pred_parent: torch.Tensor, target_parent: torch.Tensor) -> float:
-    """Share of nodes whose predicted parent is the true parent."""
-    return (pred_parent == target_parent).float().mean().item()
+def parent_correct(
+    pred_parent: torch.Tensor, edge_index: torch.Tensor, valid: torch.Tensor
+) -> torch.Tensor:
+    """(N,) bool: is each node's predicted parent one of its valid parents?"""
+    src, dst = edge_index
+    hit = (src == pred_parent[dst]) & valid
+    n = pred_parent.size(0)
+    return scatter(hit.float(), dst, dim=0, dim_size=n, reduce="max").bool()
+
+
+def parent_accuracy(
+    pred_parent: torch.Tensor, edge_index: torch.Tensor, valid: torch.Tensor
+) -> float:
+    """Share of nodes whose predicted parent is a valid parent."""
+    return parent_correct(pred_parent, edge_index, valid).float().mean().item()
