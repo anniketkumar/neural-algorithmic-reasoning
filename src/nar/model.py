@@ -1,8 +1,12 @@
 """The neural network that learns to execute an algorithm.
 
-Encode -> process (repeated) -> decode. This file currently holds the processor: one
-message-passing step whose weights are shared across all steps. Encoders, decoders and
-the full model follow in task 3.
+Encode -> process (repeated) -> decode:
+
+* ``NARModel`` encodes the inputs once, then applies the same ``Processor`` step after
+  step, and after every step reads predictions out with the decoders.
+* ``Processor`` is one message-passing step whose weights are shared across all steps.
+* ``PointerDecoder`` predicts each node's parent as a softmax over its incoming edges
+  (self-loop included), the "pointer" representation used by the CLRS benchmark.
 """
 
 from __future__ import annotations
@@ -64,3 +68,94 @@ class Processor(nn.Module):
 
         # 3. Update: compute each node's new state from what it had and what it heard.
         return self.upd(torch.cat([hid, z, agg], dim=-1))  # (N, h)
+
+
+def group_log_softmax(scores: torch.Tensor, group: torch.Tensor, num_groups: int) -> torch.Tensor:
+    """Log-softmax of ``scores`` computed separately within each group.
+
+    ``scores`` (M,) holds one score per edge and ``group`` (M,) the receiving node of each
+    edge, so the result is, per edge u -> v, log P(parent of v is u). Subtracting each
+    group's max first keeps ``exp`` from overflowing.
+    """
+    peak = scatter(scores, group, dim=0, dim_size=num_groups, reduce="max")
+    shifted = scores - peak[group]
+    log_norm = scatter(shifted.exp(), group, dim=0, dim_size=num_groups, reduce="sum").log()
+    return shifted - log_norm[group]
+
+
+def group_argmax(
+    scores: torch.Tensor, group: torch.Tensor, values: torch.Tensor, num_groups: int
+) -> torch.Tensor:
+    """For each group, the ``values`` entry of its highest-scoring member.
+
+    Ties go to the smallest value, matching the lowest-id rule used in the v0 traces.
+    Used to turn per-edge pointer scores into a predicted parent per node.
+    """
+    best = scatter(scores, group, dim=0, dim_size=num_groups, reduce="max")
+    is_best = scores == best[group]
+    big = torch.iinfo(values.dtype).max
+    candidates = torch.where(is_best, values, torch.full_like(values, big))
+    return scatter(candidates, group, dim=0, dim_size=num_groups, reduce="min")
+
+
+class PointerDecoder(nn.Module):
+    """Scores every edge u -> v as "u is v's parent", from [hid_v, hid_u, e_uv]."""
+
+    def __init__(self, h: int = 128):
+        super().__init__()
+        self.score = mlp(3 * h, h, 1)
+
+    def forward(
+        self, hid: torch.Tensor, e: torch.Tensor, edge_index: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        src, dst = edge_index
+        n = hid.size(0)
+        scores = self.score(torch.cat([hid[dst], hid[src], e], dim=-1)).squeeze(-1)  # (M,)
+        log_p = group_log_softmax(scores, dst, n)  # (M,) log P(parent of dst = src)
+        parent = group_argmax(scores, dst, src, n)  # (N,) predicted parent per node
+        return log_p, parent
+
+
+class NARModel(nn.Module):
+    """Encode -> process x steps -> decode, for one algorithm.
+
+    ``forward(batch, steps)`` returns a list with one dict per processor step:
+
+        "parent_log_p"   (M,)  log-probability of each incoming edge being the parent
+        "parent"         (N,)  predicted parent (node id, batch-global)
+        "reached_logit"  (N,)  BFS only: logit of "node is reached"
+        "dist"           (N,)  Bellman-Ford only: predicted distance
+
+    Prediction ``t`` (0-based) is made after ``t + 1`` processor steps, so it is compared
+    with hint index ``t + 1``; the last one is the model's output.
+    """
+
+    def __init__(self, algo: str, h: int = 128, aggr: str = "max"):
+        super().__init__()
+        if algo not in ("bfs", "bellman_ford"):
+            raise ValueError(f"unknown algo {algo!r}")
+        self.algo, self.h = algo, h
+        self.node_enc = nn.Linear(1, h)  # is-source flag -> z
+        self.edge_enc = nn.Linear(1, h)  # weight -> e
+        self.processor = Processor(h, aggr)
+        self.pointer = PointerDecoder(h)
+        # Node-level head: reached logit for BFS, distance for Bellman-Ford.
+        self.node_head = nn.Linear(2 * h, 1)
+
+    def forward(self, batch, steps: int) -> list[dict[str, torch.Tensor]]:
+        if steps < 1:
+            raise ValueError("steps must be at least 1")
+        edge_index = batch.edge_index
+        z = self.node_enc(batch.x)  # (N, h), computed once
+        e = self.edge_enc(batch.edge_attr)  # (M, h), computed once
+        hid = torch.zeros_like(z)  # (N, h), the starting state
+
+        preds = []
+        for _ in range(steps):
+            hid = self.processor(hid, z, e, edge_index)  # same weights every step
+            log_p, parent = self.pointer(hid, e, edge_index)
+            node_out = self.node_head(torch.cat([hid, z], dim=-1)).squeeze(-1)  # (N,)
+            step = {"parent_log_p": log_p, "parent": parent}
+            step["reached_logit" if self.algo == "bfs" else "dist"] = node_out
+            preds.append(step)
+        return preds
