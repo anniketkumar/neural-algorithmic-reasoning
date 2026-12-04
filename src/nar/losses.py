@@ -1,0 +1,73 @@
+"""Losses that compare the model's per-step predictions with the v0 hints.
+
+Prediction ``t`` (0-based, made after ``t + 1`` processor steps) is compared with hint
+index ``t + 1``; hint index 0 is the starting state, which the model is given rather than
+predicts. The output loss compares the last prediction with the final parents.
+"""
+
+from __future__ import annotations
+
+import torch
+import torch.nn.functional as F
+
+
+def pointer_loss(
+    log_p: torch.Tensor, edge_index: torch.Tensor, target_parent: torch.Tensor
+) -> torch.Tensor:
+    """Cross-entropy of parent pointers.
+
+    ``log_p`` (M,) holds log P(parent of v = u) for every edge u -> v, ``target_parent``
+    (N,) the true parent of every node. Each node has exactly one incoming edge from its
+    true parent (its self-loop when it has no parent), so we pick those edges and average
+    minus their log-probabilities over nodes.
+    """
+    src, dst = edge_index
+    is_target = src == target_parent[dst]  # (M,), exactly one True per node
+    return -log_p[is_target].mean()
+
+
+def reached_loss(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """Binary cross-entropy for BFS's "is this node reached?" hint."""
+    return F.binary_cross_entropy_with_logits(logits, target)
+
+
+def dist_loss(pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Mean squared error on distances, only where the node is reached (``mask`` = 1)."""
+    mask = mask.bool()
+    if not mask.any():
+        return pred.sum() * 0.0  # keeps the graph connected for backward
+    return F.mse_loss(pred[mask], target[mask])
+
+
+def total_loss(
+    preds: list[dict[str, torch.Tensor]], batch, algo: str
+) -> tuple[torch.Tensor, dict[str, float]]:
+    """Mean hint loss over steps + output loss on the final parents.
+
+    Returns the loss to backpropagate and a dict of its parts (plain floats) for logging.
+    """
+    T_pad = batch.hint_parent_index.shape[1]
+    parts = {"hint_parent": 0.0, "hint_node": 0.0}
+    hint = preds[0]["parent_log_p"].new_zeros(())
+    for t, p in enumerate(preds):
+        k = min(t + 1, T_pad - 1)  # hint index this prediction is compared with
+        lp = pointer_loss(p["parent_log_p"], batch.edge_index, batch.hint_parent_index[:, k])
+        if algo == "bfs":
+            ln = reached_loss(p["reached_logit"], batch.hint_reached[:, k])
+        else:
+            ln = dist_loss(p["dist"], batch.hint_dist[:, k], batch.hint_dist_mask[:, k])
+        hint = hint + lp + ln
+        parts["hint_parent"] += lp.item()
+        parts["hint_node"] += ln.item()
+    hint = hint / len(preds)
+    out = pointer_loss(preds[-1]["parent_log_p"], batch.edge_index, batch.parent_index)
+    parts = {k: v / len(preds) for k, v in parts.items()}
+    parts["output"] = out.item()
+    loss = hint + out
+    parts["total"] = loss.item()
+    return loss, parts
+
+
+def parent_accuracy(pred_parent: torch.Tensor, target_parent: torch.Tensor) -> float:
+    """Share of nodes whose predicted parent is the true parent."""
+    return (pred_parent == target_parent).float().mean().item()
