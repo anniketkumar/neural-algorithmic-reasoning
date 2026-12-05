@@ -58,6 +58,23 @@ def parent_accuracy_on(model: NARModel, loader, device: torch.device) -> float:
     return correct / total
 
 
+LR_SCHEDULES = ("constant", "cosine")
+
+
+def make_scheduler(opt, schedule: str, epochs: int):
+    """Learning-rate schedule, stepped once per epoch. ``None`` means a constant rate.
+
+    ``cosine`` lowers the rate along half a cosine wave, from its starting value in the
+    first epoch to near zero in the last. Small late steps stop the loss spikes seen once
+    the loss is close to zero.
+    """
+    if schedule not in LR_SCHEDULES:
+        raise ValueError(f"lr_schedule must be one of {LR_SCHEDULES}, got {schedule!r}")
+    if schedule == "constant":
+        return None
+    return torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
+
+
 def train_epoch(model, loader, opt, algo, device, grad_clip) -> dict[str, float]:
     model.train()
     sums: dict[str, float] = {}
@@ -91,6 +108,7 @@ def train(cfg: dict) -> dict:
 
     model = NARModel(algo, h=cfg["hidden"], aggr=cfg["aggr"]).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
+    scheduler = make_scheduler(opt, cfg.get("lr_schedule", "constant"), cfg["epochs"])
     n_params = sum(p.numel() for p in model.parameters())
     print(f"{algo}: {len(train_ds)} train graphs, {n_params:,} parameters, device {device}")
 
@@ -99,12 +117,16 @@ def train(cfg: dict) -> dict:
         writer = None
         for epoch in range(1, cfg["epochs"] + 1):
             t0 = time.perf_counter()
+            lr = opt.param_groups[0]["lr"]  # the rate used during this epoch
             parts = train_epoch(model, train_loader, opt, algo, device, cfg["grad_clip"])
+            if scheduler is not None:
+                scheduler.step()
             val_acc = parent_accuracy_on(model, val_loader, device)
             row = {
                 "epoch": epoch,
                 **{f"loss_{k}": round(v, 5) for k, v in parts.items()},
                 "val_parent_acc": round(val_acc, 5),
+                "lr": f"{lr:.3g}",
                 "seconds": round(time.perf_counter() - t0, 1),
             }
             if writer is None:
@@ -152,6 +174,7 @@ def build_config(argv: list[str] | None = None) -> dict:
         ("epochs", int),
         ("seed", int),
         ("lr", float),
+        ("lr-schedule", str),
         ("batch-size", int),
         ("hidden", int),
         ("aggr", str),

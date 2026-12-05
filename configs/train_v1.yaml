@@ -8,6 +8,7 @@ aggr: max
 batch_size: 32
 epochs: 20
 lr: 0.001
+lr_schedule: constant  # or cosine: decays lr to ~0 over the epochs (used in v2)
 grad_clip: 1.0
 seed: 0
 max_train_graphs: null # set a number for quick experiments, e.g. 2000

@@ -7,7 +7,15 @@ from nar.data import NARDataset, make_loader
 from nar.generate import generate
 from nar.losses import parent_accuracy, total_loss
 from nar.model import NARModel
-from nar.train import build_config, load_model, parent_accuracy_on, set_seed, steps_for, train
+from nar.train import (
+    build_config,
+    load_model,
+    make_scheduler,
+    parent_accuracy_on,
+    set_seed,
+    steps_for,
+    train,
+)
 
 CFG = {
     "algorithms": ["bfs", "bellman_ford"],
@@ -90,3 +98,34 @@ def test_cli_overrides_config(tmp_path):
     )
     assert cfg["epochs"] == 3 and cfg["max_train_graphs"] == 100 and cfg["aggr"] == "sum"
     assert cfg["lr"] == 0.001  # untouched values come from configs/train_v1.yaml
+
+
+def test_cosine_schedule_decays_to_near_zero():
+    opt = torch.optim.Adam([torch.nn.Parameter(torch.zeros(1))], lr=1e-3)
+    sched = make_scheduler(opt, "cosine", epochs=20)
+    lrs = []
+    for _ in range(20):
+        lrs.append(opt.param_groups[0]["lr"])  # rate used during this epoch
+        opt.step()
+        sched.step()
+    assert lrs[0] == pytest.approx(1e-3)
+    assert all(a > b for a, b in zip(lrs[:-1], lrs[1:], strict=True))  # decreasing
+    assert lrs[-1] < 1e-5
+
+
+def test_constant_schedule_and_bad_name():
+    opt = torch.optim.Adam([torch.nn.Parameter(torch.zeros(1))], lr=1e-3)
+    assert make_scheduler(opt, "constant", epochs=20) is None
+    with pytest.raises(ValueError):
+        make_scheduler(opt, "linear", epochs=20)
+
+
+def test_train_logs_lr(root, tmp_path):
+    args = ["--algo", "bfs", "--out", str(tmp_path / "run"), "--data", str(root)]
+    args += ["--epochs", "3", "--hidden", "16", "--lr-schedule", "cosine"]
+    cfg = build_config(args)
+    assert cfg["lr_schedule"] == "cosine"
+    train(cfg)
+    lrs = [float(r["lr"]) for r in csv.DictReader(open(tmp_path / "run" / "log.csv"))]
+    assert lrs[0] == pytest.approx(1e-3)
+    assert lrs[0] > lrs[1] > lrs[2]
