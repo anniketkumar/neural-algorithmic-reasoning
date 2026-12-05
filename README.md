@@ -1,8 +1,22 @@
 # Teaching GNNs to Run Algorithms
 
-Train graph neural networks to execute classic algorithms (BFS, Bellman-Ford) step by step,
-test them on graphs far larger and stranger than they trained on, and pin down which design
-choices make out-of-distribution generalisation work and which shifts break it.
+[![CI](https://github.com/anniketkumar/neural-algorithmic-reasoning/actions/workflows/ci.yml/badge.svg)](https://github.com/anniketkumar/neural-algorithmic-reasoning/actions/workflows/ci.yml)
+
+**A graph neural network that learns to execute BFS and Bellman-Ford step by step, trained
+on graphs of 8-16 nodes and tested on graphs up to 256 nodes (16x larger).**
+
+- **BFS: 100%** of parent pointers correct at every test size, on every graph, for all 3 seeds.
+- **Bellman-Ford: 99.5% to 98.4%** of parent pointers correct from 16 to 256 nodes; errors
+  peak mid-execution and are partly repaired in later rounds.
+- Built from scratch: data generator with step-by-step traces, encode-process-decode
+  message-passing network (PyTorch Geometric), pointer decoders, 120+ tests checked
+  against NetworkX.
+
+<img src="docs/v1_size_generalisation.png" alt="Parent accuracy vs test graph size for BFS and Bellman-Ford" width="520">
+
+The longer-term goal: pin down which design choices make out-of-distribution
+generalisation work, and which kinds of shift (size, degree, edge weights, graph family)
+break it. Details: [model](#model-v1), [results](#results-v1), [data](#data-v0).
 
 ## Status
 
@@ -12,6 +26,7 @@ choices make out-of-distribution generalisation work and which shifts break it.
 | v1 | Encode-process-decode MPNN trained with hints | Done |
 | v2 | Algorithmic alignment experiments (aggregation, hints) | Planned |
 | v3 | OOD robustness beyond size (degree, weight scale, graph family) | Planned |
+| v4 | Comparison on the CLRS-30 benchmark | Planned |
 
 ## Setup
 
