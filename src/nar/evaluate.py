@@ -1,0 +1,185 @@
+"""Score trained models on every test split and plot accuracy against graph size.
+
+    python -m nar.evaluate run --run runs/bfs_s0 runs/bfs_s1 --data data/v0 \\
+        --out results/v1_bfs.json
+    python -m nar.evaluate plot results/v1_bfs.json results/v1_bellman_ford.json \\
+        --out docs/v1_size_generalisation.png
+
+Metrics per split (all computed without any hints given to the model):
+
+* ``parent_acc``: share of nodes whose predicted parent is a valid parent.
+* ``v0_parent_acc``: share of nodes whose predicted parent is exactly v0's choice (lower
+  for BFS, where ties are common and any tied parent is correct).
+* ``graph_exact``: share of graphs where every node's parent is valid.
+* ``per_step_parent_acc``: parent accuracy after each processor step, against that
+  step's hint; shows where in the execution mistakes start.
+* ``per_step_reached_acc`` (BFS) or ``per_step_dist_mae`` (Bellman-Ford).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch_geometric.utils import scatter
+
+from nar.data import NARDataset, make_loader
+from nar.losses import parent_correct
+from nar.train import load_model, pick_device, steps_for
+
+DEFAULT_SPLITS = ["test_id", "test_n32", "test_n64", "test_n128", "test_n256"]
+
+
+@torch.no_grad()
+def evaluate_split(model, dataset, device, batch_size: int = 32) -> dict:
+    model.eval()
+    algo = model.algo
+    nodes = graphs = 0
+    ok = v0_ok = graph_ok = 0
+    step_ok: list[float] = []
+    step_node: list[float] = []
+    step_count: list[float] = []
+    sizes = []
+    for batch in make_loader(dataset, batch_size):
+        batch = batch.to(device)
+        preds = model(batch, steps_for(batch))
+        final = preds[-1]["parent"]
+        correct = parent_correct(final, batch.edge_index, batch.parent_valid)
+        ok += correct.sum().item()
+        v0_ok += (final == batch.parent_index).sum().item()
+        per_graph = scatter(correct.float(), batch.batch, dim=0, reduce="min")
+        graph_ok += per_graph.sum().item()
+        nodes += batch.num_nodes
+        graphs += batch.num_graphs
+        sizes.extend(torch.bincount(batch.batch).tolist())
+
+        T_pad = batch.hint_parent_index.shape[1]
+        for t, p in enumerate(preds):
+            k = min(t + 1, T_pad - 1)
+            if len(step_ok) <= t:
+                step_ok.append(0.0)
+                step_node.append(0.0)
+                step_count.append(0.0)
+            c = parent_correct(p["parent"], batch.edge_index, batch.hint_parent_valid[:, k])
+            step_ok[t] += c.sum().item()
+            step_count[t] += batch.num_nodes
+            if algo == "bfs":
+                hit = (p["reached_logit"] > 0).float() == batch.hint_reached[:, k]
+                step_node[t] += hit.sum().item()
+            else:
+                m = batch.hint_dist_mask[:, k].bool()
+                step_node[t] += (p["dist"][m] - batch.hint_dist[m, k]).abs().sum().item()
+
+    result = {
+        "graphs": graphs,
+        "nodes": nodes,
+        "n_mean": float(np.mean(sizes)),
+        "parent_acc": ok / nodes,
+        "v0_parent_acc": v0_ok / nodes,
+        "graph_exact": graph_ok / graphs,
+        "per_step_parent_acc": [a / c for a, c in zip(step_ok, step_count, strict=True)],
+    }
+    key = "per_step_reached_acc" if algo == "bfs" else "per_step_dist_mae"
+    # Distance error is averaged over all nodes counted at that step (reached or not).
+    result[key] = [a / c for a, c in zip(step_node, step_count, strict=True)]
+    return result
+
+
+def evaluate_runs(runs: list[str], data: str, splits: list[str] | None = None) -> dict:
+    """Evaluate each run's ``best.pt`` on each split. All runs must share one algorithm."""
+    device = pick_device()
+    splits = splits or DEFAULT_SPLITS
+    models = {r: load_model(Path(r) / "best.pt", device) for r in runs}
+    algos = {m.algo for m in models.values()}
+    if len(algos) != 1:
+        raise ValueError(f"runs mix algorithms: {sorted(algos)}")
+    algo = algos.pop()
+    out = {"algo": algo, "data": data, "runs": {}}
+    datasets = {s: NARDataset(data, s, algo) for s in splits}
+    for run, model in models.items():
+        out["runs"][run] = {}
+        for s, ds in datasets.items():
+            r = evaluate_split(model, ds, device)
+            out["runs"][run][s] = r
+            print(
+                f"{run:>24} {s:>10}  n={r['n_mean']:5.0f}  parent acc {r['parent_acc']:.4f}"
+                f"  graph exact {r['graph_exact']:.4f}"
+            )
+    return out
+
+
+def plot(result_files: list[str], path: str, metric: str = "parent_acc") -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    names = {"bfs": "BFS", "bellman_ford": "Bellman-Ford"}
+    fig, ax = plt.subplots(figsize=(6, 4))
+    for f in result_files:
+        res = json.loads(Path(f).read_text())
+        runs = list(res["runs"].values())
+        splits = list(runs[0])
+        xs = [runs[0][s]["n_mean"] for s in splits]
+        vals = np.array([[r[s][metric] for s in splits] for r in runs])  # (runs, splits)
+        mean = vals.mean(0)
+        label = f"{names.get(res['algo'], res['algo'])} ({len(runs)} seed{'s' * (len(runs) > 1)})"
+        (line,) = ax.plot(xs, mean, "o-", label=label)
+        if len(runs) > 1:
+            ax.fill_between(xs, vals.min(0), vals.max(0), color=line.get_color(), alpha=0.15)
+    ax.set_xscale("log", base=2)
+    ax.set_xticks([16, 32, 64, 128, 256], ["16", "32", "64", "128", "256"])
+    ax.axvspan(8, 16, color="grey", alpha=0.08)
+    ax.text(
+        11.3,
+        0.5,
+        "train sizes (8-16)",
+        transform=ax.get_xaxis_transform(),
+        ha="center",
+        va="center",
+        rotation=90,
+        fontsize=8,
+        color="grey",
+    )
+    ax.set_xlim(8, 300)
+    ax.set_xlabel("test graph size n (nodes)")
+    ax.set_ylabel(
+        {"parent_acc": "parent accuracy", "graph_exact": "graphs fully correct"}.get(metric, metric)
+    )
+    ax.set_ylim(0, 1.02)
+    ax.grid(alpha=0.3)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(frameon=False, loc="lower left")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Evaluate NAR models.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="score checkpoints on test splits")
+    r.add_argument("--run", nargs="+", required=True, help="run folders holding best.pt")
+    r.add_argument("--data", default="data/v0")
+    r.add_argument("--splits", nargs="*")
+    r.add_argument("--out", required=True)
+    p = sub.add_parser("plot", help="accuracy vs graph size from result files")
+    p.add_argument("results", nargs="+")
+    p.add_argument("--out", required=True)
+    p.add_argument("--metric", default="parent_acc")
+    args = ap.parse_args(argv)
+    if args.cmd == "run":
+        res = evaluate_runs(args.run, args.data, args.splits)
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(res, indent=2) + "\n")
+        print(f"wrote {args.out}")
+    else:
+        plot(args.results, args.out, args.metric)
+        print(f"wrote {args.out}")
+
+
+if __name__ == "__main__":
+    main()
