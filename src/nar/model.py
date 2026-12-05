@@ -16,6 +16,7 @@ from torch import nn
 from torch_geometric.utils import scatter
 
 AGGREGATIONS = ("sum", "mean", "max", "min")
+GATE_BIAS_INIT = -3.0
 
 
 def mlp(d_in: int, d_hidden: int, d_out: int) -> nn.Sequential:
@@ -39,9 +40,13 @@ class Processor(nn.Module):
         h: hidden size.
         aggr: how a node combines its incoming messages: "max" (the default, aligned
             with Bellman-Ford's min), "min", "sum" or "mean". v2 compares them.
+        gating: if True, each node mixes its candidate new state with its old one,
+            ``new = g * candidate + (1 - g) * old``, with a learned gate g in (0, 1) per
+            node and feature. Most nodes don't change in most steps, and a gate makes
+            "keep my state" easy to learn.
     """
 
-    def __init__(self, h: int = 128, aggr: str = "max"):
+    def __init__(self, h: int = 128, aggr: str = "max", gating: bool = False):
         super().__init__()
         if aggr not in AGGREGATIONS:
             raise ValueError(f"aggr must be one of {AGGREGATIONS}, got {aggr!r}")
@@ -53,6 +58,12 @@ class Processor(nn.Module):
         self.msg = mlp(5 * h, h, h)
         # New state of v sees: old state, inputs, aggregated messages.
         self.upd = mlp(3 * h, h, h)
+        self.gating = gating
+        if gating:
+            # Same inputs as the update. The last bias starts at -3, so the gate starts
+            # about 5% open (sigmoid(-3) = 0.047): at first each node mostly keeps its state.
+            self.gate = mlp(3 * h, h, h)
+            nn.init.constant_(self.gate[-1].bias, GATE_BIAS_INIT)
 
     def forward(
         self, hid: torch.Tensor, z: torch.Tensor, e: torch.Tensor, edge_index: torch.Tensor
@@ -70,7 +81,13 @@ class Processor(nn.Module):
         agg = scatter(m, dst, dim=0, dim_size=hid.size(0), reduce=self.aggr)  # (N, h)
 
         # 3. Update: compute each node's new state from what it had and what it heard.
-        return self.upd(torch.cat([hid, z, agg], dim=-1))  # (N, h)
+        inp = torch.cat([hid, z, agg], dim=-1)  # (N, 3h)
+        candidate = self.upd(inp)  # (N, h)
+        if not self.gating:
+            return candidate
+        # 4. Gate (optional): how much of the candidate to take, per node and feature.
+        g = torch.sigmoid(self.gate(inp))  # (N, h), each value in (0, 1)
+        return g * candidate + (1 - g) * hid
 
 
 def group_log_softmax(scores: torch.Tensor, group: torch.Tensor, num_groups: int) -> torch.Tensor:
@@ -133,14 +150,14 @@ class NARModel(nn.Module):
     with hint index ``t + 1``; the last one is the model's output.
     """
 
-    def __init__(self, algo: str, h: int = 128, aggr: str = "max"):
+    def __init__(self, algo: str, h: int = 128, aggr: str = "max", gating: bool = False):
         super().__init__()
         if algo not in ("bfs", "bellman_ford"):
             raise ValueError(f"unknown algo {algo!r}")
         self.algo, self.h = algo, h
         self.node_enc = nn.Linear(1, h)  # is-source flag -> z
         self.edge_enc = nn.Linear(1, h)  # weight -> e
-        self.processor = Processor(h, aggr)
+        self.processor = Processor(h, aggr, gating)
         self.pointer = PointerDecoder(h)
         # Node-level head: reached logit for BFS, distance for Bellman-Ford.
         self.node_head = nn.Linear(2 * h, 1)

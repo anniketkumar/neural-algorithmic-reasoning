@@ -156,3 +156,20 @@ def test_hints_flag(root, tmp_path):
     run = tmp_path / "run"
     assert torch.load(run / "best.pt", weights_only=False)["hints"] is False
     assert load_model(run / "best.pt") is not None
+
+
+def test_gating_flag_and_checkpoint(root, tmp_path):
+    assert build_config(["--algo", "bfs", "--out", "x"])["gating"] is False
+    args = ["--algo", "bellman_ford", "--out", str(tmp_path / "run"), "--data", str(root)]
+    train(build_config(args + ["--epochs", "1", "--hidden", "16", "--gating", "on"]))
+    ckpt_path = tmp_path / "run" / "best.pt"
+    assert torch.load(ckpt_path, weights_only=False)["gating"] is True
+    assert load_model(ckpt_path).processor.gating
+
+    # A v1 checkpoint has no "gating" entry and must load as ungated.
+    ckpt = torch.load(ckpt_path, weights_only=False)
+    plain = NARModel("bellman_ford", h=16)
+    old = {k: v for k, v in ckpt.items() if k not in ("gating", "hints")}
+    old["state_dict"] = plain.state_dict()
+    torch.save(old, tmp_path / "v1.pt")
+    assert not load_model(tmp_path / "v1.pt").processor.gating

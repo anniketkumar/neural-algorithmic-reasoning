@@ -107,6 +107,7 @@ def train(cfg: dict) -> dict:
     out = Path(cfg["out"])
     out.mkdir(parents=True, exist_ok=True)
     cfg["hints"] = hints = parse_bool(cfg.get("hints", True))
+    cfg["gating"] = gating = parse_bool(cfg.get("gating", False))
     (out / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
     set_seed(cfg["seed"])
     device = pick_device()
@@ -119,7 +120,7 @@ def train(cfg: dict) -> dict:
     train_loader = make_loader(train_ds, cfg["batch_size"], shuffle=True, seed=cfg["seed"])
     val_loader = make_loader(val_ds, 256)
 
-    model = NARModel(algo, h=cfg["hidden"], aggr=cfg["aggr"]).to(device)
+    model = NARModel(algo, h=cfg["hidden"], aggr=cfg["aggr"], gating=gating).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
     scheduler = make_scheduler(opt, cfg.get("lr_schedule", "constant"), cfg["epochs"])
     n_params = sum(p.numel() for p in model.parameters())
@@ -157,6 +158,7 @@ def train(cfg: dict) -> dict:
                         "hidden": cfg["hidden"],
                         "aggr": cfg["aggr"],
                         "hints": hints,
+                        "gating": gating,
                         "epoch": epoch,
                         "val_parent_acc": val_acc,
                     },
@@ -173,7 +175,9 @@ def train(cfg: dict) -> dict:
 def load_model(path: str | Path, device: torch.device | None = None) -> NARModel:
     """Rebuild a trained model from ``best.pt``."""
     ckpt = torch.load(path, map_location=device or "cpu", weights_only=False)
-    model = NARModel(ckpt["algo"], h=ckpt["hidden"], aggr=ckpt["aggr"])
+    # v1 checkpoints have no "gating" entry: they are ungated.
+    gating = ckpt.get("gating", False)
+    model = NARModel(ckpt["algo"], h=ckpt["hidden"], aggr=ckpt["aggr"], gating=gating)
     model.load_state_dict(ckpt["state_dict"])
     return model.to(device or "cpu").eval()
 
@@ -190,6 +194,7 @@ def build_config(argv: list[str] | None = None) -> dict:
         ("lr", float),
         ("lr-schedule", str),
         ("hints", parse_bool),
+        ("gating", parse_bool),
         ("batch-size", int),
         ("hidden", int),
         ("aggr", str),

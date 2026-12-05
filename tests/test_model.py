@@ -182,3 +182,45 @@ def test_first_step_sees_neighbour_inputs():
     z2[0] += 5.0
     torch.testing.assert_close(proc(hid0, z, e, ei)[2:], proc(hid0, z2, e, ei)[2:])
     assert not torch.allclose(proc(hid0, z, e, ei)[1], proc(hid0, z2, e, ei)[1])
+
+
+def test_gating_off_by_default_and_adds_one_mlp():
+    plain, gated = Processor(H, "max"), Processor(H, "max", gating=True)
+    assert not plain.gating and not hasattr(plain, "gate")
+    extra = sum(p.numel() for p in gated.parameters()) - sum(p.numel() for p in plain.parameters())
+    assert extra == sum(p.numel() for p in gated.gate.parameters())
+    assert extra == (3 * H * H + H) + (H * H + H)
+
+
+def test_gate_starts_mostly_closed():
+    torch.manual_seed(0)
+    proc = Processor(H, "max", gating=True)
+    hid, z, e, ei = _toy()
+    with torch.no_grad():
+        inp_scale = proc(hid, z, e, ei) - hid
+        # About 5% of the candidate gets through at the start, so the state barely moves
+        # compared with an ungated update.
+        plain = Processor(H, "max")
+        plain.load_state_dict({k: v for k, v in proc.state_dict().items() if "gate" not in k})
+        assert inp_scale.abs().mean() < 0.2 * (plain(hid, z, e, ei) - hid).abs().mean()
+
+
+def test_closed_gate_keeps_state_and_open_gate_matches_ungated():
+    torch.manual_seed(0)
+    gated, plain = Processor(H, "max", gating=True), Processor(H, "max")
+    plain.load_state_dict({k: v for k, v in gated.state_dict().items() if "gate" not in k})
+    hid, z, e, ei = _toy()
+    with torch.no_grad():
+        gated.gate[-1].bias.fill_(-50.0)  # sigmoid ~ 0: keep the old state
+        assert torch.allclose(gated(hid, z, e, ei), hid, atol=1e-5)
+        gated.gate[-1].bias.fill_(50.0)  # sigmoid ~ 1: plain update
+        assert torch.allclose(gated(hid, z, e, ei), plain(hid, z, e, ei), atol=1e-5)
+
+
+def test_gated_gradients_reach_all_weights():
+    torch.manual_seed(0)
+    proc = Processor(H, "max", gating=True)
+    hid, z, e, ei = _toy()
+    proc(hid, z, e, ei).sum().backward()
+    for name, p in proc.named_parameters():
+        assert p.grad is not None and p.grad.abs().sum() > 0, name
