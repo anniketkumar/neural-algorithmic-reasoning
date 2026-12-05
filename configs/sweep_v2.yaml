@@ -1,0 +1,15 @@
+# v2 sweep: the v1 model with exactly one design choice changed per variant.
+#   python -m nar.sweep --config configs/sweep_v2.yaml --out runs/v2 --dry-run
+# Every run = base config + common + the variant's settings, for each algorithm and seed.
+base: configs/train_v1.yaml
+common:
+  lr_schedule: cosine   # for every v2 run, including the max baseline
+algorithms: [bfs, bellman_ford]
+seeds: [0, 1, 2]
+variants:
+  max: {aggr: max}      # the baseline; also the reference for nohints and gated
+  min: {aggr: min}
+  mean: {aggr: mean}
+  sum: {aggr: sum}
+  nohints: {hints: false}
+  gated: {gating: true}

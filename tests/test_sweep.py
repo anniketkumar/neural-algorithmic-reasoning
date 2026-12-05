@@ -1,0 +1,79 @@
+import pytest
+import yaml
+
+from nar.generate import generate
+from nar.sweep import expand, is_done, main, run_sweep
+
+
+def _sweep():
+    with open("configs/sweep_v2.yaml") as f:
+        return yaml.safe_load(f)
+
+
+def test_v2_sweep_has_36_runs_with_one_change_each():
+    runs = dict(expand(_sweep()))
+    assert len(runs) == 36
+    assert len({name for name in runs}) == 36
+    base = runs["bellman_ford__max__s1"]
+    assert base["aggr"] == "max" and base["hints"] is True and base["gating"] is False
+    assert base["lr_schedule"] == "cosine" and base["seed"] == 1
+    assert base["algo"] == "bellman_ford"
+    assert runs["bfs__sum__s0"]["aggr"] == "sum"
+    assert runs["bfs__nohints__s2"]["hints"] is False
+    assert runs["bfs__gated__s2"]["gating"] is True
+    # Each run differs from the max baseline (same algo and seed) only in what its
+    # variant names, so every comparison changes exactly one thing.
+    variants = _sweep()["variants"]
+    for name, cfg in runs.items():
+        algo, variant, seed = name.split("__")
+        ref = runs[f"{algo}__max__{seed}"]
+        diff = {k for k in cfg if cfg[k] != ref[k]} - {"variant"}
+        assert diff == {k for k, v in variants[variant].items() if v != ref[k]}, name
+        assert len(diff) <= 1, name
+
+
+def test_filters_and_overrides():
+    runs = expand(_sweep(), only=["sum"], algos=["bfs"], overrides={"epochs": 2})
+    assert [name for name, _ in runs] == ["bfs__sum__s0", "bfs__sum__s1", "bfs__sum__s2"]
+    assert all(cfg["epochs"] == 2 for _, cfg in runs)
+
+
+def test_unknown_variant_is_an_error():
+    with pytest.raises(ValueError):
+        expand(_sweep(), only=["median"])
+
+
+def test_dry_run_trains_nothing(tmp_path, capsys):
+    main(["--out", str(tmp_path), "--dry-run"])
+    out = capsys.readouterr().out
+    assert "36 runs, 0 already done, 36 to train" in out
+    assert not any(tmp_path.iterdir())
+
+
+def test_tiny_sweep_runs_then_resumes(tmp_path):
+    data = tmp_path / "data"
+    generate(
+        {
+            "algorithms": ["bfs", "bellman_ford"],
+            "shard_size": 100,
+            "splits": {
+                "train": {"family": "er", "n": [5, 8], "count": 24, "seed": 51},
+                "val": {"family": "er", "n": 8, "count": 8, "seed": 52},
+            },
+        },
+        data,
+    )
+    sweep = {**_sweep(), "seeds": [0]}
+    overrides = {"data": str(data), "epochs": 1, "hidden": 16}
+    out = tmp_path / "runs"
+    only = ["max", "gated"]
+    first = run_sweep(sweep, out, only=only, overrides=overrides)
+    assert first == {"total": 4, "done_before": 0, "trained": 4}
+    assert all(is_done(out / n) for n in ["bfs__max__s0", "bellman_ford__gated__s0"])
+
+    # A run that died before finishing (no done.json) is trained again; the rest are skipped.
+    (out / "bfs__gated__s0" / "done.json").unlink()
+    second = run_sweep(sweep, out, only=only, overrides=overrides)
+    assert second == {"total": 4, "done_before": 3, "trained": 1}
+    third = run_sweep(sweep, out, only=only, overrides=overrides)
+    assert third["trained"] == 0
