@@ -12,6 +12,7 @@ from nar.train import (
     load_model,
     make_scheduler,
     parent_accuracy_on,
+    parse_bool,
     set_seed,
     steps_for,
     train,
@@ -41,11 +42,17 @@ def test_overfit_one_batch(root, algo):
     batch = next(iter(make_loader(NARDataset(root, "train", algo), batch_size=16)))
     model = NARModel(algo, h=64)
     opt = torch.optim.Adam(model.parameters(), lr=3e-3)
-    for _ in range(300):
+    # Clipping and a decaying rate, as in real training. Without them a late loss spike
+    # occasionally landed on the last step (CPU scatter is not bit-for-bit deterministic).
+    steps = 400
+    sched = make_scheduler(opt, "cosine", steps)
+    for _ in range(steps):
         loss, _ = total_loss(model(batch, steps_for(batch)), batch, algo)
         opt.zero_grad()
         loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
+        sched.step()
     model.eval()
     with torch.no_grad():
         pred = model(batch, steps_for(batch))[-1]["parent"]
@@ -129,3 +136,23 @@ def test_train_logs_lr(root, tmp_path):
     lrs = [float(r["lr"]) for r in csv.DictReader(open(tmp_path / "run" / "log.csv"))]
     assert lrs[0] == pytest.approx(1e-3)
     assert lrs[0] > lrs[1] > lrs[2]
+
+
+def test_parse_bool():
+    for v in (True, "true", "on", "Yes", "1"):
+        assert parse_bool(v) is True
+    for v in (False, "false", "off", "no", "0"):
+        assert parse_bool(v) is False
+    with pytest.raises(ValueError):
+        parse_bool("maybe")
+
+
+def test_hints_flag(root, tmp_path):
+    assert build_config(["--algo", "bfs", "--out", "x"])["hints"] is True
+    args = ["--algo", "bfs", "--out", str(tmp_path / "run"), "--data", str(root)]
+    cfg = build_config(args + ["--epochs", "1", "--hidden", "16", "--hints", "off"])
+    assert cfg["hints"] is False
+    train(cfg)
+    run = tmp_path / "run"
+    assert torch.load(run / "best.pt", weights_only=False)["hints"] is False
+    assert load_model(run / "best.pt") is not None

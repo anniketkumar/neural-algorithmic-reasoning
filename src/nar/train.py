@@ -75,12 +75,24 @@ def make_scheduler(opt, schedule: str, epochs: int):
     return torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs)
 
 
-def train_epoch(model, loader, opt, algo, device, grad_clip) -> dict[str, float]:
+def parse_bool(value) -> bool:
+    """Accept true/false, on/off, yes/no or 1/0 (from YAML or the command line)."""
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in ("true", "on", "yes", "1"):
+        return True
+    if text in ("false", "off", "no", "0"):
+        return False
+    raise ValueError(f"expected on/off or true/false, got {value!r}")
+
+
+def train_epoch(model, loader, opt, algo, device, grad_clip, hints=True) -> dict[str, float]:
     model.train()
     sums: dict[str, float] = {}
     for batch in loader:
         batch = batch.to(device)
-        loss, parts = total_loss(model(batch, steps_for(batch)), batch, algo)
+        loss, parts = total_loss(model(batch, steps_for(batch)), batch, algo, hints)
         opt.zero_grad()
         loss.backward()
         if grad_clip:
@@ -94,6 +106,7 @@ def train_epoch(model, loader, opt, algo, device, grad_clip) -> dict[str, float]
 def train(cfg: dict) -> dict:
     out = Path(cfg["out"])
     out.mkdir(parents=True, exist_ok=True)
+    cfg["hints"] = hints = parse_bool(cfg.get("hints", True))
     (out / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
     set_seed(cfg["seed"])
     device = pick_device()
@@ -118,7 +131,7 @@ def train(cfg: dict) -> dict:
         for epoch in range(1, cfg["epochs"] + 1):
             t0 = time.perf_counter()
             lr = opt.param_groups[0]["lr"]  # the rate used during this epoch
-            parts = train_epoch(model, train_loader, opt, algo, device, cfg["grad_clip"])
+            parts = train_epoch(model, train_loader, opt, algo, device, cfg["grad_clip"], hints)
             if scheduler is not None:
                 scheduler.step()
             val_acc = parent_accuracy_on(model, val_loader, device)
@@ -143,6 +156,7 @@ def train(cfg: dict) -> dict:
                         "algo": algo,
                         "hidden": cfg["hidden"],
                         "aggr": cfg["aggr"],
+                        "hints": hints,
                         "epoch": epoch,
                         "val_parent_acc": val_acc,
                     },
@@ -175,6 +189,7 @@ def build_config(argv: list[str] | None = None) -> dict:
         ("seed", int),
         ("lr", float),
         ("lr-schedule", str),
+        ("hints", parse_bool),
         ("batch-size", int),
         ("hidden", int),
         ("aggr", str),

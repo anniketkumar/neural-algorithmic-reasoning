@@ -125,3 +125,25 @@ def test_untrained_model_loss_near_uniform_and_drops(root, algo):
         loss.backward()
         opt.step()
     assert loss.item() < 0.5 * first
+
+
+@pytest.mark.parametrize("algo", ["bfs", "bellman_ford"])
+def test_hints_off_uses_only_the_output_loss(root, algo):
+    torch.manual_seed(0)
+    batch = next(iter(make_loader(NARDataset(root, "train", algo), batch_size=16)))
+    steps = int(batch.T.max()) - 1
+    preds = NARModel(algo, h=32)(batch, steps)
+    on, parts_on = total_loss(preds, batch, algo, hints=True)
+    off, parts_off = total_loss(preds, batch, algo, hints=False)
+    assert off.item() == pytest.approx(parts_off["output"])
+    assert on.item() > off.item()
+    # The hint parts are still logged with hints off, with the same values.
+    assert parts_off["hint_parent"] == pytest.approx(parts_on["hint_parent"])
+
+    # Scrambling a middle step's hints changes the loss only when hints are on.
+    k = 1
+    scrambled = batch.clone()
+    scrambled.hint_parent_valid = batch.hint_parent_valid.clone()
+    scrambled.hint_parent_valid[:, k] = ~batch.hint_parent_valid[:, k]
+    assert total_loss(preds, scrambled, algo, hints=False)[0].item() == pytest.approx(off.item())
+    assert total_loss(preds, scrambled, algo, hints=True)[0].item() != pytest.approx(on.item())

@@ -42,9 +42,14 @@ def dist_loss(pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> t
 
 
 def total_loss(
-    preds: list[dict[str, torch.Tensor]], batch, algo: str
+    preds: list[dict[str, torch.Tensor]], batch, algo: str, hints: bool = True
 ) -> tuple[torch.Tensor, dict[str, float]]:
     """Mean hint loss over steps + output loss on the final parents.
+
+    With ``hints=False`` only the output loss is backpropagated: the model still runs every
+    step, but nothing tells it what the intermediate steps should look like. The hint parts
+    are still computed and logged, so you can see whether the steps track the algorithm
+    anyway.
 
     Returns the loss to backpropagate and a dict of its parts (plain floats) for logging.
     """
@@ -65,7 +70,7 @@ def total_loss(
     out = pointer_loss(preds[-1]["parent_log_p"], batch.edge_index, batch.parent_valid)
     parts = {k: v / len(preds) for k, v in parts.items()}
     parts["output"] = out.item()
-    loss = hint + out
+    loss = hint + out if hints else out
     parts["total"] = loss.item()
     return loss, parts
 
