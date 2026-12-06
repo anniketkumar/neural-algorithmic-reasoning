@@ -172,6 +172,7 @@ def per_step_plot(groups, variants: list[str], path: str | Path, split: str | No
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import MaxNLocator
 
     algos = _algos(groups)
     split = split or _focus_split(groups)
@@ -187,6 +188,7 @@ def per_step_plot(groups, variants: list[str], path: str | Path, split: str | No
             steps = np.arange(1, length + 1)
             ax.plot(steps, mean, marker=marker, color=color, lw=2, ms=5, label=v)
         ax.set_title(f"{ALGO_NAMES[algo]}, {split.removeprefix('test_')}")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
         ax.set_xlabel("processor step")
         ax.set_ylabel("parent accuracy at that step")
         _style_axes(ax)

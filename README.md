@@ -8,6 +8,9 @@ on graphs of 8-16 nodes and tested on graphs up to 256 nodes (16x larger).**
 - **BFS: 100%** of parent pointers correct at every test size, on every graph, for all 3 seeds.
 - **Bellman-Ford: 99.5% to 98.4%** of parent pointers correct from 16 to 256 nodes; errors
   peak mid-execution and are partly repaired in later rounds.
+- **What matters (v2):** min/max aggregation beats sum/mean, step-by-step hints are what
+  keep the model stable when run longer, and a decaying learning rate lifted
+  Bellman-Ford's fully correct 256-node graphs from 5% to 21%.
 - Built from scratch: data generator with step-by-step traces, encode-process-decode
   message-passing network (PyTorch Geometric), pointer decoders, 120+ tests checked
   against NetworkX.
@@ -16,7 +19,7 @@ on graphs of 8-16 nodes and tested on graphs up to 256 nodes (16x larger).**
 
 The longer-term goal: pin down which design choices make out-of-distribution
 generalisation work, and which kinds of shift (size, degree, edge weights, graph family)
-break it. Details: [model](#model-v1), [results](#results-v1), [data](#data-v0).
+break it. Details: [model](#model-v1), [results](#results-v1), [design choices](#results-v2-which-design-choices-matter), [data](#data-v0).
 
 ## Status
 
@@ -24,7 +27,7 @@ break it. Details: [model](#model-v1), [results](#results-v1), [data](#data-v0).
 | --- | --- | --- |
 | v0 | Data generator for BFS and Bellman-Ford with step-by-step hints | Done |
 | v1 | Encode-process-decode MPNN trained with hints | Done |
-| v2 | Algorithmic alignment experiments (aggregation, hints) | Planned |
+| v2 | Design-choice experiments (aggregation, hints, gating, extra steps) | Done for Bellman-Ford; BFS re-run pending |
 | v3 | OOD robustness beyond size (degree, weight scale, graph family) | Planned |
 | v4 | Comparison on the CLRS-30 benchmark | Planned |
 
@@ -152,6 +155,75 @@ python -m nar.evaluate run --run runs/bellman_ford_s0 --out results/v1_bellman_f
 python -m nar.evaluate plot results/v1_*.json --out docs/v1_size_generalisation.png
 ```
 
+## Results (v2): which design choices matter
+
+v2 changes one design choice at a time and retrains (3 seeds each, same data, same 20
+epochs). Every v2 run also uses a cosine learning-rate decay, including a fresh baseline,
+so compare variants with the v2 baseline below, not with the v1 table. A difference counts
+as real only where the seed ranges (min-max) don't overlap.
+
+| Variant | What changes |
+| --- | --- |
+| max (baseline) | v1 model + cosine learning-rate decay |
+| min, mean, sum | how a node combines its incoming messages |
+| nohints | only the final parents are supervised, not each step |
+| gated | update is `g * candidate + (1 - g) * old`, with a learned gate g |
+
+**Bellman-Ford, graphs fully correct** (mean over 3 seeds, min-max in brackets):
+
+| Variant | n = 16 | 32 | 64 | 128 | 256 |
+| --- | --- | --- | --- | --- | --- |
+| max (baseline) | 97.6 (96.9-98.1) | 94.1 | 78.4 | 54.5 | 21.2 (2.0-31.5) |
+| min | 98.0 (97.6-98.5) | 94.9 | 83.2 | 63.5 | 29.3 (13.5-42.5) |
+| sum | 96.0 (95.5-96.6) | 89.3 | 67.9 | 36.5 | 5.8 (4.5-7.0) |
+| mean | 94.0 (93.4-94.6) | 83.4 | 49.7 | 10.0 | 0.2 (0.0-0.5) |
+| nohints | 98.1 (97.8-98.4) | 93.2 | 70.8 | 37.2 | 10.3 (0.0-25.0) |
+| gated | 97.5 (97.0-98.2) | 93.6 | 78.6 | 51.1 | 11.5 (7.5-18.0) |
+
+![Graphs fully correct vs test size for max, min, mean and sum aggregation](docs/v2/v2_aggregation.png)
+
+What this shows (Bellman-Ford):
+
+- **A decaying learning rate was the biggest single gain.** The same model with cosine decay
+  gets 21% of 256-node graphs fully right, against 4.8% in v1 (99.2% vs 98.4% per node).
+- **Aggregation matters, in the direction alignment predicts.** min and max, which can pick
+  out the single best offer as Bellman-Ford does, are clearly ahead of sum and mean, already
+  at the training size (no overlap at n = 16) and increasingly beyond it. min and max are
+  not separable with 3 seeds. One surprise: mean is worse than sum, the opposite of the
+  prediction.
+- **Without hints the model gets the right answer by a different route.** Final accuracy
+  at n = 16 is as good as with hints, but at n = 64 its parents after steps 1 and 2 match
+  the algorithm's only 43% of the time (99% with hints), and it tends to degrade faster
+  with size (seed ranges overlap, so not a firm result). It is also not a stable algorithm: run 2x longer than needed, its per-node
+  accuracy at n = 256 falls from 97.8% to 72% (4x: 46%), while the hinted baseline stays
+  at 99%. Hints are what make the network behave like the algorithm.
+- **Gating gave no gain and less stability.** Accuracy is level with the baseline, its
+  seeds agree more closely, but with 4x the steps graphs fully correct at n = 64 drop
+  from 79% to 19% (baseline: 78% to 72%).
+- **min is the most stable variant:** its accuracy barely changes with 2x or 4x the steps.
+
+![Parent accuracy after each step at n = 64](docs/v2/v2_per_step.png)
+
+More figures: [hints](docs/v2/v2_hints.png), [gating](docs/v2/v2_gating.png),
+[extra steps](docs/v2/v2_extra_steps.png); full table with parent accuracy:
+[docs/v2/v2_table.md](docs/v2/v2_table.md).
+
+**Caveat: the BFS numbers in this sweep are not usable yet.** The checkpoint rule kept the
+first epoch with the best validation accuracy, and BFS reaches 100% in epoch 1, so every
+BFS model here (and in v1) is the epoch-1 model. That is fixed (ties now keep the later
+epoch) and the BFS runs are being retrained; until then, the BFS panels and table rows
+compare barely trained models. Bellman-Ford's best epochs were 18-20, so it is unaffected.
+
+Training: 20 epochs per run on a Colab L4, about 5.5 min (BFS) and 9 min (Bellman-Ford).
+Per-run metrics are in `results/v2/`, training logs in `results/v2_logs/`. Reproduce with
+`notebooks/02_sweep_v2.ipynb`, or:
+
+```bash
+python -m nar.sweep --config configs/sweep_v2.yaml --out runs/v2
+python -m nar.compare evaluate --runs runs/v2 --data data/v0 --out results/v2
+python -m nar.compare report --results results/v2 --out docs/v2
+```
+
 ## Layout
 
 ```
@@ -171,6 +243,6 @@ src/nar/compare.py         evaluate a sweep, comparison figures and table
 configs/train_v1.yaml      v1 training settings (v2 options: lr_schedule, hints, gating)
 configs/sweep_v2.yaml      the v2 sweep: 6 variants x 2 algorithms x 3 seeds
 notebooks/                 00_explore_data, 01_train_v1, 02_sweep_v2
-results/                   v1 metrics and training logs
+results/                   v1 and v2 metrics and training logs
 tests/                     checked against NetworkX
 ```
