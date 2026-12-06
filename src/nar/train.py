@@ -126,7 +126,7 @@ def train(cfg: dict) -> dict:
     n_params = sum(p.numel() for p in model.parameters())
     print(f"{algo}: {len(train_ds)} train graphs, {n_params:,} parameters, device {device}")
 
-    best = -1.0
+    best, best_epoch = -1.0, 0
     with open(out / "log.csv", "w", newline="") as f:
         writer = None
         for epoch in range(1, cfg["epochs"] + 1):
@@ -149,8 +149,10 @@ def train(cfg: dict) -> dict:
             writer.writerow(row)
             f.flush()
             marker = ""
-            if val_acc > best:
-                best = val_acc
+            # ">=": on a tie the later epoch wins. BFS reaches 100% val accuracy in epoch 1,
+            # and with ">" every BFS checkpoint would be that barely trained epoch-1 model.
+            if val_acc >= best:
+                best, best_epoch = val_acc, epoch
                 torch.save(
                     {
                         "state_dict": model.state_dict(),
@@ -169,7 +171,7 @@ def train(cfg: dict) -> dict:
                 f"epoch {epoch:3d}  loss {parts['total']:.4f}  "
                 f"val parent acc {val_acc:.4f}  {row['seconds']}s{marker}"
             )
-    return {"best_val_parent_acc": best}
+    return {"best_val_parent_acc": best, "best_epoch": best_epoch}
 
 
 def load_model(path: str | Path, device: torch.device | None = None) -> NARModel:

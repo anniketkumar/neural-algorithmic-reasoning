@@ -173,3 +173,13 @@ def test_gating_flag_and_checkpoint(root, tmp_path):
     old["state_dict"] = plain.state_dict()
     torch.save(old, tmp_path / "v1.pt")
     assert not load_model(tmp_path / "v1.pt").processor.gating
+
+
+def test_ties_keep_the_later_epoch(root, tmp_path, monkeypatch):
+    # Every epoch scores the same, as BFS does once it reaches 100%: the saved model must
+    # be the last epoch, not the first.
+    monkeypatch.setattr("nar.train.parent_accuracy_on", lambda *a, **k: 1.0)
+    args = ["--algo", "bfs", "--out", str(tmp_path / "run"), "--data", str(root)]
+    result = train(build_config(args + ["--epochs", "3", "--hidden", "16"]))
+    assert result["best_epoch"] == 3
+    assert torch.load(tmp_path / "run" / "best.pt", weights_only=False)["epoch"] == 3
