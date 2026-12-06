@@ -37,8 +37,9 @@ class Oracle(torch.nn.Module):
 
     def forward(self, batch, steps):
         preds = []
+        T_pad = batch.hint_parent_index.shape[1]
         for t in range(steps):
-            k = t + 1
+            k = min(t + 1, T_pad - 1)  # past the end: stay at the final state
             p = {"parent": batch.hint_parent_index[:, k]}
             if self.algo == "bfs":
                 p["reached_logit"] = batch.hint_reached[:, k] * 2 - 1
@@ -58,6 +59,22 @@ def test_oracle_scores_perfectly(root, algo):
         assert all(a == 1.0 for a in r["per_step_reached_acc"])
     else:
         assert all(e == 0.0 for e in r["per_step_dist_mae"])
+
+
+@pytest.mark.parametrize("algo", ["bfs", "bellman_ford"])
+def test_extra_steps(root, algo):
+    ds = NARDataset(root, "test_b", algo)
+    one = evaluate_split(Oracle(algo), ds, "cpu")
+    # An algorithm that has finished stays finished: the oracle is still perfect at 3x.
+    three = evaluate_split(Oracle(algo), ds, "cpu", step_multiplier=3)
+    assert three["parent_acc"] == three["graph_exact"] == 1.0
+    assert len(three["per_step_parent_acc"]) > len(one["per_step_parent_acc"])
+    # Multiplier 1 is exactly the normal evaluation.
+    torch.manual_seed(0)
+    model = NARModel(algo, h=16)
+    assert evaluate_split(model, ds, "cpu", step_multiplier=1) == evaluate_split(model, ds, "cpu")
+    with pytest.raises(ValueError):
+        evaluate_split(model, ds, "cpu", step_multiplier=0)
 
 
 def test_untrained_model_scores_in_range(root):
@@ -98,11 +115,17 @@ def test_cli_run_and_plot(root, tmp_path):
             "test_b",
             "--out",
             str(out),
+            "--step-multipliers",
+            "1",
+            "2",
         ]
     )
     res = json.loads(out.read_text())
     assert res["algo"] == "bellman_ford"
     assert set(res["runs"][str(run)]) == {"test_a", "test_b"}
+    r = res["runs"][str(run)]["test_b"]
+    assert set(r["by_multiplier"]) == {"1", "2"}
+    assert r["by_multiplier"]["1"]["parent_acc"] == r["parent_acc"]
     png = tmp_path / "plot.png"
     main(["plot", str(out), "--out", str(png)])
     assert png.stat().st_size > 1000

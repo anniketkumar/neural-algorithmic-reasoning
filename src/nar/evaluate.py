@@ -14,6 +14,11 @@ Metrics per split (all computed without any hints given to the model):
 * ``per_step_parent_acc``: parent accuracy after each processor step, against that
   step's hint; shows where in the execution mistakes start.
 * ``per_step_reached_acc`` (BFS) or ``per_step_dist_mae`` (Bellman-Ford).
+
+Extra steps (``--step-multipliers 1 2 4``): a finished algorithm doesn't change if you run
+it longer, so a model that really learned it shouldn't either. With multiplier m the model
+runs m times as many processor steps as the trace needs, and every step past the end of
+the trace is compared with the final state. Results for m > 1 go under ``by_multiplier``.
 """
 
 from __future__ import annotations
@@ -34,7 +39,10 @@ DEFAULT_SPLITS = ["test_id", "test_n32", "test_n64", "test_n128", "test_n256"]
 
 
 @torch.no_grad()
-def evaluate_split(model, dataset, device, batch_size: int = 32) -> dict:
+def evaluate_split(model, dataset, device, batch_size: int = 32, step_multiplier: int = 1) -> dict:
+    """Score ``model`` on ``dataset``, running ``step_multiplier`` times the needed steps."""
+    if step_multiplier < 1:
+        raise ValueError(f"step_multiplier must be >= 1, got {step_multiplier}")
     model.eval()
     algo = model.algo
     nodes = graphs = 0
@@ -45,7 +53,7 @@ def evaluate_split(model, dataset, device, batch_size: int = 32) -> dict:
     sizes = []
     for batch in make_loader(dataset, batch_size):
         batch = batch.to(device)
-        preds = model(batch, steps_for(batch))
+        preds = model(batch, step_multiplier * steps_for(batch))
         final = preds[-1]["parent"]
         correct = parent_correct(final, batch.edge_index, batch.parent_valid)
         ok += correct.sum().item()
@@ -88,8 +96,21 @@ def evaluate_split(model, dataset, device, batch_size: int = 32) -> dict:
     return result
 
 
-def evaluate_runs(runs: list[str], data: str, splits: list[str] | None = None) -> dict:
-    """Evaluate each run's ``best.pt`` on each split. All runs must share one algorithm."""
+SUMMARY_KEYS = ("parent_acc", "v0_parent_acc", "graph_exact")
+
+
+def evaluate_runs(
+    runs: list[str],
+    data: str,
+    splits: list[str] | None = None,
+    multipliers: list[int] | None = None,
+) -> dict:
+    """Evaluate each run's ``best.pt`` on each split. All runs must share one algorithm.
+
+    ``multipliers`` (default ``[1]``) also scores each split with that many times the
+    needed steps; their summary metrics are stored under ``by_multiplier``.
+    """
+    multipliers = sorted(set(multipliers or [1]) | {1})
     device = pick_device()
     splits = splits or DEFAULT_SPLITS
     models = {r: load_model(Path(r) / "best.pt", device) for r in runs}
@@ -103,10 +124,20 @@ def evaluate_runs(runs: list[str], data: str, splits: list[str] | None = None) -
         out["runs"][run] = {}
         for s, ds in datasets.items():
             r = evaluate_split(model, ds, device)
+            if len(multipliers) > 1:
+                r["by_multiplier"] = {"1": {k: r[k] for k in SUMMARY_KEYS}}
+                for m in multipliers[1:]:
+                    rm = evaluate_split(model, ds, device, step_multiplier=m)
+                    r["by_multiplier"][str(m)] = {k: rm[k] for k in SUMMARY_KEYS}
             out["runs"][run][s] = r
+            extra = "".join(
+                f"  x{m} {v['graph_exact']:.4f}"
+                for m, v in r.get("by_multiplier", {}).items()
+                if m != "1"
+            )
             print(
                 f"{run:>24} {s:>10}  n={r['n_mean']:5.0f}  parent acc {r['parent_acc']:.4f}"
-                f"  graph exact {r['graph_exact']:.4f}"
+                f"  graph exact {r['graph_exact']:.4f}{extra}"
             )
     return out
 
@@ -165,6 +196,13 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--run", nargs="+", required=True, help="run folders holding best.pt")
     r.add_argument("--data", default="data/v0")
     r.add_argument("--splits", nargs="*")
+    r.add_argument(
+        "--step-multipliers",
+        nargs="+",
+        type=int,
+        default=[1],
+        help="also run m times the needed steps, e.g. 1 2 4",
+    )
     r.add_argument("--out", required=True)
     p = sub.add_parser("plot", help="accuracy vs graph size from result files")
     p.add_argument("results", nargs="+")
@@ -172,7 +210,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--metric", default="parent_acc")
     args = ap.parse_args(argv)
     if args.cmd == "run":
-        res = evaluate_runs(args.run, args.data, args.splits)
+        res = evaluate_runs(args.run, args.data, args.splits, args.step_multipliers)
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(res, indent=2) + "\n")
         print(f"wrote {args.out}")
