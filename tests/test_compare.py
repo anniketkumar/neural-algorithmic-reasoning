@@ -67,6 +67,15 @@ def test_evaluate_then_report(sweep_out):
     assert all((figs / n).stat().st_size > 500 for n in written)
 
 
+def test_report_with_fewer_splits(sweep_out):
+    # The notebook's quick check scores only some test sizes; the report must still work.
+    tmp, data, runs = sweep_out
+    results = tmp / "results_small"
+    evaluate_sweep(runs, str(data), results, multipliers=[1, 2], splits=["test_id"])
+    written = {p.name for p in report(results, tmp / "figs_small")}
+    assert {"v2_per_step.png", "v2_extra_steps.png", "v2_table.md"} <= written
+
+
 def test_report_needs_results(tmp_path):
     with pytest.raises(FileNotFoundError):
         report(tmp_path, tmp_path / "out")

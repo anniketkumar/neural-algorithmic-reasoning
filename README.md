@@ -165,9 +165,12 @@ src/nar/data.py            records -> PyG graphs (self-loops, padded hints, vali
 src/nar/model.py           encoders, processor, pointer decoder, NARModel
 src/nar/losses.py          pointer cross-entropy, reached BCE, masked distance MSE
 src/nar/train.py           training loop, checkpoints, logs
-src/nar/evaluate.py        per-size and per-step metrics, plots
-configs/train_v1.yaml      v1 training settings
-notebooks/                 00_explore_data.ipynb, 01_train_v1.ipynb
+src/nar/evaluate.py        per-size and per-step metrics (optionally with extra steps), plots
+src/nar/sweep.py           resumable grid of training runs from one YAML
+src/nar/compare.py         evaluate a sweep, comparison figures and table
+configs/train_v1.yaml      v1 training settings (v2 options: lr_schedule, hints, gating)
+configs/sweep_v2.yaml      the v2 sweep: 6 variants x 2 algorithms x 3 seeds
+notebooks/                 00_explore_data, 01_train_v1, 02_sweep_v2
 results/                   v1 metrics and training logs
 tests/                     checked against NetworkX
 ```

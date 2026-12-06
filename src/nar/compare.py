@@ -108,6 +108,12 @@ def _values(seeds: list[dict], splits: list[str], metric: str) -> np.ndarray:
     return np.array([[run[s][metric] for s in splits] for run in seeds])  # (seeds, splits)
 
 
+def _focus_split(groups) -> str:
+    """The split for the per-step and extra-steps figures: n = 64, else the largest one."""
+    splits = _splits(groups)
+    return PER_STEP_SPLIT if PER_STEP_SPLIT in splits else splits[-1]
+
+
 def _algos(groups) -> list[str]:
     return [a for a in ALGO_NAMES if any(k[0] == a for k in groups)]
 
@@ -160,7 +166,7 @@ def size_plot(groups, variants: list[str], path: str | Path, metric: str = "grap
     plt.close(fig)
 
 
-def per_step_plot(groups, variants: list[str], path: str | Path, split: str = PER_STEP_SPLIT):
+def per_step_plot(groups, variants: list[str], path: str | Path, split: str | None = None):
     """Parent accuracy after each processor step on one split, one line per variant."""
     import matplotlib
 
@@ -168,6 +174,7 @@ def per_step_plot(groups, variants: list[str], path: str | Path, split: str = PE
     import matplotlib.pyplot as plt
 
     algos = _algos(groups)
+    split = split or _focus_split(groups)
     fig, axes = plt.subplots(1, len(algos), figsize=(5.2 * len(algos), 4), squeeze=False)
     for ax, algo in zip(axes[0], algos, strict=True):
         for v in variants:
@@ -189,7 +196,7 @@ def per_step_plot(groups, variants: list[str], path: str | Path, split: str = PE
     plt.close(fig)
 
 
-def extra_steps_plot(groups, variants: list[str], path: str | Path, split: str = PER_STEP_SPLIT):
+def extra_steps_plot(groups, variants: list[str], path: str | Path, split: str | None = None):
     """Graphs fully correct with 1x / 2x / 4x steps, grouped by variant."""
     import matplotlib
 
@@ -197,6 +204,7 @@ def extra_steps_plot(groups, variants: list[str], path: str | Path, split: str =
     import matplotlib.pyplot as plt
 
     algos = _algos(groups)
+    split = split or _focus_split(groups)
     fig, axes = plt.subplots(1, len(algos), figsize=(5.2 * len(algos), 4), squeeze=False)
     shades = {"1": 1.0, "2": 0.6, "4": 0.3}
     drawn = False
