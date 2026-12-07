@@ -163,3 +163,46 @@ def test_valid_masks_batch_along_edges(root):
     batch = Batch.from_data_list([a, b])
     assert batch.hint_parent_valid.shape == (a.edge_index.shape[1] + b.edge_index.shape[1], 8)
     assert torch.equal(batch.parent_valid[a.edge_index.shape[1] :], b.parent_valid)
+
+
+@pytest.fixture(scope="module")
+def split_root(tmp_path_factory):
+    path = tmp_path_factory.mktemp("disconnected")
+    cfg = {
+        "algorithms": ["bfs", "bellman_ford"],
+        "shard_size": 100,
+        "splits": {
+            "s": {
+                "family": "er",
+                "n": 24,
+                "count": 20,
+                "seed": 13,
+                "avg_degree": 1.2,
+                "connected": False,
+            },
+        },
+    }
+    generate(cfg, path)
+    return path
+
+
+@pytest.mark.parametrize("algo", ["bfs", "bellman_ford"])
+def test_unreached_nodes_point_to_themselves(split_root, algo):
+    import networkx as nx
+
+    recs = load_split(split_root, "s")
+    assert sum(not r["connected"] for r in recs) >= 15
+    for rec in recs:
+        d = record_to_data(rec, algo, T_pad=rec[f"{algo}/T"] + 2)
+        src, dst = d.edge_index
+        G = nx.Graph()
+        G.add_nodes_from(range(rec["n"]))
+        G.add_edges_from(rec["edge_index"].T.tolist())
+        reach = nx.node_connected_component(G, rec["source"])
+        for t in range(d.hint_parent_valid.shape[1]):
+            valid = d.hint_parent_valid[:, t]
+            counts = torch.bincount(dst[valid], minlength=d.num_nodes)
+            assert (counts >= 1).all()  # every node has at least one acceptable parent
+            for v in set(range(d.num_nodes)) - reach:
+                assert {int(u) for u in src[(dst == v) & valid]} == {v}
+                assert int(d.hint_parent_index[v, t]) == v

@@ -99,8 +99,11 @@ def _valid_parents(rec: dict, algo: str, edge_index: torch.Tensor, T_pad: int) -
     parent = _pad_steps(rec[f"{algo}/hints/parent"].long(), T_pad)  # (n, T_pad)
     if algo == "bellman_ford":
         return src.unsqueeze(1) == parent[dst]  # exactly the v0 parent
-    # BFS: depth[v] = the step at which v is first reached (its BFS distance).
-    depth = rec["bfs/hints/reached"].argmax(dim=0)  # (n,)
+    # BFS: depth[v] = the step at which v is first reached (its BFS distance). A node the
+    # source never reaches (another component) gets depth T_pad, i.e. "never": it is
+    # "not yet reached" at every step, so its only valid parent is itself.
+    reached = rec["bfs/hints/reached"]  # (T, n)
+    depth = torch.where(reached.any(dim=0) > 0, reached.argmax(dim=0), T_pad)  # (n,)
     steps = torch.arange(T_pad).unsqueeze(0)  # (1, T_pad)
     is_loop = (src == dst).unsqueeze(1)
     not_yet = depth[dst].unsqueeze(1) > steps  # v not reached by step t
