@@ -99,3 +99,16 @@ def test_sampling_error_when_too_sparse():
 def test_bad_args(kwargs):
     with pytest.raises(ValueError):
         sample_graph(rng=np.random.default_rng(0), **kwargs)
+
+
+def test_disconnected_er_kept_as_sampled():
+    rng = np.random.default_rng(0)
+    graphs = [sample_graph(64, "er", rng, avg_degree=1.5, connected=False) for _ in range(20)]
+    assert all(G.number_of_nodes() == 64 and G.graph["retries"] == 0 for G in graphs)
+    assert sum(not nx.is_connected(G) for G in graphs) >= 15
+
+
+def test_disconnected_flag_ignored_for_grid_and_tree():
+    rng = np.random.default_rng(0)
+    for family in ("grid", "tree"):
+        assert nx.is_connected(sample_graph(16, family, rng, connected=False))

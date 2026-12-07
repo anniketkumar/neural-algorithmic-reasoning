@@ -23,9 +23,10 @@ import numpy as np
 import torch
 import yaml
 
+from nar.graphs import FAMILIES
 from nar.sample import ALGORITHMS, generate_one
 
-SPLIT_KEYS = {"family", "n", "count", "seed", "w_range", "avg_degree", "p"}
+SPLIT_KEYS = {"family", "n", "count", "seed", "w_range", "avg_degree", "p", "connected"}
 
 
 def load_config(path: str | Path) -> dict:
@@ -42,9 +43,22 @@ def load_config(path: str | Path) -> dict:
         extra = set(split) - SPLIT_KEYS
         if extra:
             raise ValueError(f"Split {name!r} has unknown keys {sorted(extra)}")
+        _check_split(name, split)
     cfg["algorithms"] = algos
     cfg.setdefault("shard_size", 5000)
     return cfg
+
+
+def _check_split(name: str, split: dict) -> None:
+    fam = split.get("family", "er")
+    fams = [fam] if isinstance(fam, str) else list(fam)
+    if not fams or any(f not in FAMILIES for f in fams):
+        raise ValueError(f"Split {name!r}: family must be one of {FAMILIES} or a list of them")
+    deg = split.get("avg_degree")
+    if isinstance(deg, list | tuple) and (len(deg) != 2 or not 0 < deg[0] <= deg[1]):
+        raise ValueError(f"Split {name!r}: avg_degree range must be [low, high], 0 < low <= high")
+    if not isinstance(split.get("connected", True), bool):
+        raise ValueError(f"Split {name!r}: connected must be true or false")
 
 
 def _git_commit() -> str | None:
@@ -68,25 +82,31 @@ def generate_split(
 ) -> dict:
     count = max(1, math.ceil(split["count"] * scale))
     n = split["n"] if isinstance(split["n"], int) else tuple(split["n"])
+    fam = split.get("family", "er")
+    deg = split.get("avg_degree")
     kwargs = dict(
-        family=split.get("family", "er"),
+        family=fam if isinstance(fam, str) else tuple(fam),
         n=n,
         algorithms=algorithms,
         w_range=tuple(split.get("w_range", (0.0, 1.0))),
-        avg_degree=split.get("avg_degree"),
+        avg_degree=deg if deg is None or isinstance(deg, int | float) else tuple(deg),
         p=split.get("p"),
+        connected=split.get("connected", True),
     )
     split_dir = out / name
     split_dir.mkdir(parents=True, exist_ok=True)
 
     shards, buf = [], []
     T = {a: [] for a in algorithms}
-    sizes, retries = [], 0
+    sizes, retries, disconnected = [], 0, 0
+    families: dict[str, int] = {}
     for i in range(count):
         rec = generate_one(split["seed"], i, **kwargs)
         buf.append(rec)
         sizes.append(rec["n"])
         retries += rec["retries"]
+        disconnected += not rec["connected"]
+        families[rec["family"]] = families.get(rec["family"], 0) + 1
         for a in algorithms:
             T[a].append(rec[f"{a}/T"])
         if len(buf) == shard_size or i == count - 1:
@@ -111,6 +131,8 @@ def generate_split(
         "n": summary(sizes),
         "T": {a: summary(v) for a, v in T.items()},
         "er_retries": retries,
+        "families": dict(sorted(families.items())),
+        "disconnected": disconnected,
         "shards": shards,
     }
 

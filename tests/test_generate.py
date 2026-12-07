@@ -84,3 +84,62 @@ def test_config_rejects_duplicate_seeds(tmp_path):
     bad.write_text("splits:\n  a: {n: 4, count: 1, seed: 1}\n  b: {n: 4, count: 1, seed: 1}\n")
     with pytest.raises(ValueError):
         load_config(bad)
+
+
+def _split(**kw):
+    return {"algorithms": ["bfs", "bellman_ford"], "shard_size": 100, "splits": {"s": kw}}
+
+
+def test_disconnected_split(tmp_path):
+    cfg = _split(family="er", n=48, count=20, seed=3, avg_degree=1.5, connected=False)
+    m = generate(cfg, tmp_path)
+    assert m["splits"]["s"]["disconnected"] >= 15
+    recs = load_split(tmp_path, "s")
+    assert sum(not r["connected"] for r in recs) == m["splits"]["s"]["disconnected"]
+    assert all(r["retries"] == 0 for r in recs)
+
+
+def test_mixed_family_split_proportions(tmp_path):
+    cfg = _split(family=["er", "er", "grid", "tree"], n=16, count=400, seed=4)
+    fams = generate(cfg, tmp_path)["splits"]["s"]["families"]
+    assert set(fams) == {"er", "grid", "tree"}
+    assert 160 <= fams["er"] <= 240
+    assert 60 <= fams["grid"] <= 140 and 60 <= fams["tree"] <= 140
+
+
+def test_avg_degree_range(tmp_path):
+    cfg = _split(family="er", n=64, count=60, seed=5, avg_degree=[3, 8], connected=False)
+    generate(cfg, tmp_path)
+    degs = [r["avg_degree"] for r in load_split(tmp_path, "s")]
+    assert min(degs) >= 3 and max(degs) <= 8
+    assert max(degs) - min(degs) > 3  # really drawn per graph, not one value
+
+
+def test_mixed_split_reproducible(tmp_path):
+    cfg = _split(family=["er", "tree"], n=[8, 16], count=12, seed=6, avg_degree=[2, 5])
+    generate(cfg, tmp_path / "a")
+    generate(cfg, tmp_path / "b")
+    assert _hashes(tmp_path / "a") == _hashes(tmp_path / "b")
+    kw = dict(family=("er", "tree"), n=(8, 16), algorithms=["bfs"], avg_degree=(2.0, 5.0))
+    one = generate_one(6, 7, **kw)
+    assert torch.equal(one["edge_index"], load_split(tmp_path / "a", "s")[7]["edge_index"])
+
+
+@pytest.mark.parametrize(
+    "split",
+    [
+        {"family": ["er", "cycle"]},
+        {"family": []},
+        {"avg_degree": [5, 3]},
+        {"avg_degree": [3]},
+        {"connected": "no"},
+    ],
+)
+def test_config_rejects_bad_mixed_options(tmp_path, split):
+    import yaml
+
+    cfg = _split(n=8, count=1, seed=1, **split)
+    path = tmp_path / "c.yaml"
+    path.write_text(yaml.safe_dump(cfg))
+    with pytest.raises(ValueError):
+        load_config(path)

@@ -57,25 +57,42 @@ def generate_one(
     split_seed: int,
     index: int,
     *,
-    family: str,
+    family: str | Sequence[str],
     n: int | tuple[int, int],
     algorithms: Sequence[str],
     w_range: tuple[float, float] = (0.0, 1.0),
-    avg_degree: float | None = None,
+    avg_degree: float | tuple[float, float] | None = None,
     p: float | None = None,
+    connected: bool = True,
 ) -> dict:
     """Generate record ``index`` of a split. Depends only on ``(split_seed, index)``,
-    so any single record can be regenerated without the rest of the split."""
+    so any single record can be regenerated without the rest of the split.
+
+    ``family`` may be a list: each graph picks one entry uniformly, so repeating an entry
+    raises its share (``["er", "er", "grid", "tree"]`` is half ER). ``avg_degree`` may be a
+    ``(low, high)`` range, drawn uniformly per graph. Both draws come from the record's own
+    generator, and only when a list or range is given, so plain splits are unchanged.
+    """
     rng = np.random.default_rng([split_seed, index])
     if isinstance(n, int):
         size = n
     else:
         lo, hi = n
         size = int(rng.integers(lo, hi + 1))
-    G = sample_graph(size, family, rng, p=p, avg_degree=avg_degree, w_range=tuple(w_range))
+    fam = family if isinstance(family, str) else str(family[int(rng.integers(len(family)))])
+    deg = avg_degree
+    if deg is not None and not isinstance(deg, int | float):
+        lo_d, hi_d = deg
+        deg = float(rng.uniform(lo_d, hi_d))
+    G = sample_graph(
+        size, fam, rng, p=p, avg_degree=deg, w_range=tuple(w_range), connected=connected
+    )
     source = int(rng.integers(G.number_of_nodes()))
     rec = build_sample(G, source, algorithms)
     rec["seed"] = split_seed
     rec["index"] = index
     rec["retries"] = G.graph["retries"]
+    rec["connected"] = bool(nx.is_connected(G))
+    if deg is not None:
+        rec["avg_degree"] = float(deg)
     return rec

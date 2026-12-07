@@ -1,6 +1,7 @@
 """Random graph sampling for algorithm-execution datasets.
 
-Every sampled graph is undirected, connected and has a float weight ``"w"`` on each edge.
+Every sampled graph is undirected and has a float weight ``"w"`` on each edge. Graphs are
+connected unless ER sampling is asked for with ``connected=False``.
 Node ids are shuffled after generation so a model cannot exploit generator-specific
 orderings (for example, row-major ids on a grid).
 
@@ -83,8 +84,9 @@ def sample_graph(
     avg_degree: float | None = None,
     w_range: tuple[float, float] = (0.0, 1.0),
     max_tries: int = 1000,
+    connected: bool = True,
 ) -> nx.Graph:
-    """Sample one connected, weighted, undirected graph.
+    """Sample one weighted, undirected graph (connected unless ``connected=False``).
 
     Args:
         n: requested number of nodes. For ``"grid"`` the actual size is ``k*k`` with
@@ -96,6 +98,8 @@ def sample_graph(
         avg_degree: ER target mean degree, used when ``p`` is None.
         w_range: edge weights are drawn from ``Uniform(low, high)``.
         max_tries: ER resampling budget for getting a connected graph.
+        connected: if False, an ER graph is sampled once and kept as it is, so it may
+            have several components. Grids and trees are always connected.
 
     Returns:
         A ``networkx.Graph`` with nodes ``0..n-1``, edge attribute ``"w"`` and graph
@@ -113,7 +117,10 @@ def sample_graph(
     retries = 0
     if family == "er":
         prob = p if p is not None else er_edge_prob(n, avg_degree)
-        G, retries = _sample_er(n, rng, prob, max_tries)
+        if connected:
+            G, retries = _sample_er(n, rng, prob, max_tries)
+        else:
+            G = nx.gnp_random_graph(n, prob, seed=int(rng.integers(1 << 31)))
     elif family == "grid":
         G = _sample_grid(n)
     else:
