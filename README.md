@@ -8,8 +8,8 @@ on graphs of 8-16 nodes and tested on graphs up to 256 nodes (16x larger).**
 - **BFS: 100%** of parent pointers correct at every test size, on every graph, for all 3 seeds.
 - **Bellman-Ford: 99.5% to 98.4%** of parent pointers correct from 16 to 256 nodes; errors
   peak mid-execution and are partly repaired in later rounds.
-- **What matters (v2):** min/max aggregation beats sum/mean, step-by-step hints are what
-  keep the model stable when run longer, and a decaying learning rate lifted
+- **What matters (v2):** min/max aggregation beats sum/mean on both algorithms,
+  step-by-step hints keep Bellman-Ford stable when run longer, and a decaying learning rate lifted
   Bellman-Ford's fully correct 256-node graphs from 5% to 21%.
 - Built from scratch: data generator with step-by-step traces, encode-process-decode
   message-passing network (PyTorch Geometric), pointer decoders, 120+ tests checked
@@ -27,7 +27,7 @@ break it. Details: [model](#model-v1), [results](#results-v1), [design choices](
 | --- | --- | --- |
 | v0 | Data generator for BFS and Bellman-Ford with step-by-step hints | Done |
 | v1 | Encode-process-decode MPNN trained with hints | Done |
-| v2 | Design-choice experiments (aggregation, hints, gating, extra steps) | Done for Bellman-Ford; BFS re-run pending |
+| v2 | Design-choice experiments (aggregation, hints, gating, extra steps) | Done |
 | v3 | OOD robustness beyond size (degree, weight scale, graph family) | Planned |
 | v4 | Comparison on the CLRS-30 benchmark | Planned |
 
@@ -141,7 +141,9 @@ What this shows:
   size, degree and step count is v3's job.
 
 Training: 20 epochs, Adam (lr 1e-3), batch 32, about 17 s (BFS) and 27 s (Bellman-Ford)
-per epoch on a Colab T4. The checkpoint with the best validation accuracy (n = 16) is kept.
+per epoch on a Colab T4. The checkpoint with the best validation accuracy (n = 16) is kept;
+for BFS that was the epoch-1 model, as v1 kept the first of several tied epochs (fixed in
+v2, where the retrained v2 BFS models also score 100% at every size).
 BFS shows occasional loss spikes once its loss is near zero; they did not affect the kept
 checkpoints, and a decaying learning rate is an easy follow-up. Per-epoch logs are in
 `results/v1_logs/`, full metrics (including per-step accuracy) in `results/v1_*.json`.
@@ -208,11 +210,37 @@ More figures: [hints](docs/v2/v2_hints.png), [gating](docs/v2/v2_gating.png),
 [extra steps](docs/v2/v2_extra_steps.png); full table with parent accuracy:
 [docs/v2/v2_table.md](docs/v2/v2_table.md).
 
-**Caveat: the BFS numbers in this sweep are not usable yet.** The checkpoint rule kept the
-first epoch with the best validation accuracy, and BFS reaches 100% in epoch 1, so every
-BFS model here (and in v1) is the epoch-1 model. That is fixed (ties now keep the later
-epoch) and the BFS runs are being retrained; until then, the BFS panels and table rows
-compare barely trained models. Bellman-Ford's best epochs were 18-20, so it is unaffected.
+**BFS, graphs fully correct** (mean over 3 seeds, min-max in brackets):
+
+| Variant | n = 16 | 64 | 256 | 256, run 2x longer | 256, run 4x longer |
+| --- | --- | --- | --- | --- | --- |
+| max (baseline) | 100 | 100 | 100 | 64.8 (0-100) | 3.2 (0-9.5) |
+| min | 100 | 100 | 100 | 100 | 66.7 (0-100) |
+| mean | 100 | 99.7 (99.5-99.9) | 70.0 (49.5-95.5) | 88.3 (78.5-96.5) | 60.8 (45-82.5) |
+| sum | 99.2 (97.7-100) | 98.2 (96.1-99.8) | 80.3 (46.5-99.5) | 3.8 (0-10) | 0 |
+| nohints | 100 | 100 | 100 | 100 | 100 |
+| gated | 100 | 100 | 100 | 100 | 100 |
+
+What this shows (BFS):
+
+- **max, min, gated and no-hints all execute BFS perfectly** at every size, all seeds.
+  **mean and sum don't**: they lose whole graphs at n = 256 (seed ranges clear of 100%),
+  and sum was also unstable to train: two of three seeds had their loss jump mid-run and
+  ended at 0.57 and 1.49, against about 0.0001 for max and min.
+- **Running longer separates them.** A finished BFS should stay finished, but max-model
+  graphs fall apart at 4x the steps (3% fully correct) and sum collapses already at 2x.
+  Gated and no-hints models stay at 100% even at 4x. So for BFS gating *helps* stability,
+  the opposite of Bellman-Ford, and supervising every step is not what keeps BFS stable.
+  The training traces only show a few padded "already finished" steps, so how a model
+  behaves well past that is down to what it happened to learn; 3 seeds show big
+  seed-to-seed differences here.
+
+**A bug caught along the way.** The first version of this sweep kept the *first* epoch with
+the best validation accuracy. BFS reaches 100% in epoch 1, so every BFS checkpoint (here
+and in v1) was the epoch-1 model. Ties now keep the later epoch, and the BFS runs above
+were retrained (Bellman-Ford's best epochs were 18-20, so it was unaffected). Two BFS
+baseline seeds still pick an early epoch legitimately: their validation accuracy dipped
+just below 100% afterwards and stayed there.
 
 Training: 20 epochs per run on a Colab L4, about 5.5 min (BFS) and 9 min (Bellman-Ford).
 Per-run metrics are in `results/v2/`, training logs in `results/v2_logs/`. Reproduce with

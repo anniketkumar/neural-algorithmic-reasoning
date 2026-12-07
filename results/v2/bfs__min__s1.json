@@ -9,7 +9,7 @@
       "nodes": 16000,
       "n_mean": 16.0,
       "parent_acc": 1.0,
-      "v0_parent_acc": 0.7644375,
+      "v0_parent_acc": 0.76175,
       "graph_exact": 1.0,
       "per_step_parent_acc": [
         1.0,
@@ -28,18 +28,18 @@
       "by_multiplier": {
         "1": {
           "parent_acc": 1.0,
-          "v0_parent_acc": 0.7644375,
+          "v0_parent_acc": 0.76175,
           "graph_exact": 1.0
         },
         "2": {
-          "parent_acc": 0.9985,
-          "v0_parent_acc": 0.75775,
-          "graph_exact": 0.989
+          "parent_acc": 1.0,
+          "v0_parent_acc": 0.760375,
+          "graph_exact": 1.0
         },
         "4": {
-          "parent_acc": 0.9958125,
-          "v0_parent_acc": 0.76,
-          "graph_exact": 0.97
+          "parent_acc": 0.8409375,
+          "v0_parent_acc": 0.61225,
+          "graph_exact": 0.519
         }
       }
     },
@@ -48,10 +48,10 @@
       "nodes": 32000,
       "n_mean": 32.0,
       "parent_acc": 1.0,
-      "v0_parent_acc": 0.706375,
+      "v0_parent_acc": 0.7009375,
       "graph_exact": 1.0,
       "per_step_parent_acc": [
-        0.99996875,
+        1.0,
         1.0,
         1.0,
         1.0
@@ -65,18 +65,18 @@
       "by_multiplier": {
         "1": {
           "parent_acc": 1.0,
-          "v0_parent_acc": 0.706375,
+          "v0_parent_acc": 0.7009375,
           "graph_exact": 1.0
         },
         "2": {
-          "parent_acc": 0.9995,
-          "v0_parent_acc": 0.70425,
-          "graph_exact": 0.992
+          "parent_acc": 1.0,
+          "v0_parent_acc": 0.69971875,
+          "graph_exact": 1.0
         },
         "4": {
-          "parent_acc": 0.99934375,
-          "v0_parent_acc": 0.7075625,
-          "graph_exact": 0.99
+          "parent_acc": 0.7785625,
+          "v0_parent_acc": 0.48546875,
+          "graph_exact": 0.054
         }
       }
     },
@@ -85,11 +85,11 @@
       "nodes": 64000,
       "n_mean": 64.0,
       "parent_acc": 1.0,
-      "v0_parent_acc": 0.660125,
+      "v0_parent_acc": 0.660890625,
       "graph_exact": 1.0,
       "per_step_parent_acc": [
-        0.999953125,
-        0.999984375,
+        1.0,
+        1.0,
         1.0,
         1.0,
         1.0
@@ -104,18 +104,18 @@
       "by_multiplier": {
         "1": {
           "parent_acc": 1.0,
-          "v0_parent_acc": 0.660125,
+          "v0_parent_acc": 0.660890625,
           "graph_exact": 1.0
         },
         "2": {
-          "parent_acc": 0.9999375,
-          "v0_parent_acc": 0.661296875,
-          "graph_exact": 0.998
+          "parent_acc": 1.0,
+          "v0_parent_acc": 0.660484375,
+          "graph_exact": 1.0
         },
         "4": {
-          "parent_acc": 0.9999375,
-          "v0_parent_acc": 0.6628125,
-          "graph_exact": 0.998
+          "parent_acc": 0.854859375,
+          "v0_parent_acc": 0.5201875,
+          "graph_exact": 0.0
         }
       }
     },
@@ -124,11 +124,11 @@
       "nodes": 64000,
       "n_mean": 128.0,
       "parent_acc": 1.0,
-      "v0_parent_acc": 0.6096875,
+      "v0_parent_acc": 0.609453125,
       "graph_exact": 1.0,
       "per_step_parent_acc": [
-        0.999984375,
-        0.999984375,
+        1.0,
+        1.0,
         1.0,
         1.0
       ],
@@ -141,18 +141,18 @@
       "by_multiplier": {
         "1": {
           "parent_acc": 1.0,
-          "v0_parent_acc": 0.6096875,
+          "v0_parent_acc": 0.609453125,
           "graph_exact": 1.0
         },
         "2": {
           "parent_acc": 1.0,
-          "v0_parent_acc": 0.60984375,
+          "v0_parent_acc": 0.610734375,
           "graph_exact": 1.0
         },
         "4": {
-          "parent_acc": 1.0,
-          "v0_parent_acc": 0.610328125,
-          "graph_exact": 1.0
+          "parent_acc": 0.922640625,
+          "v0_parent_acc": 0.534234375,
+          "graph_exact": 0.0
         }
       }
     },
@@ -161,11 +161,11 @@
       "nodes": 51200,
       "n_mean": 256.0,
       "parent_acc": 1.0,
-      "v0_parent_acc": 0.56998046875,
+      "v0_parent_acc": 0.57294921875,
       "graph_exact": 1.0,
       "per_step_parent_acc": [
-        0.9999609375,
-        0.99998046875,
+        1.0,
+        1.0,
         1.0,
         1.0,
         1.0
@@ -180,18 +180,18 @@
       "by_multiplier": {
         "1": {
           "parent_acc": 1.0,
-          "v0_parent_acc": 0.56998046875,
+          "v0_parent_acc": 0.57294921875,
           "graph_exact": 1.0
         },
         "2": {
           "parent_acc": 1.0,
-          "v0_parent_acc": 0.5696484375,
+          "v0_parent_acc": 0.5750390625,
           "graph_exact": 1.0
         },
         "4": {
-          "parent_acc": 1.0,
-          "v0_parent_acc": 0.56978515625,
-          "graph_exact": 1.0
+          "parent_acc": 0.92154296875,
+          "v0_parent_acc": 0.49673828125,
+          "graph_exact": 0.0
         }
       }
     }
