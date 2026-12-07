@@ -93,6 +93,6 @@ def generate_one(
     rec["index"] = index
     rec["retries"] = G.graph["retries"]
     rec["connected"] = bool(nx.is_connected(G))
-    if deg is not None:
+    if deg is not None and fam == "er":  # grids and trees ignore avg_degree
         rec["avg_degree"] = float(deg)
     return rec

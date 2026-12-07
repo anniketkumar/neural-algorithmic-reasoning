@@ -1,0 +1,11 @@
+# v3 part E (optional): varied training data. Same size and weights as v0's train set,
+# but half ER with average degree drawn from 3-8, a quarter grids and a quarter trees.
+# Validation uses the same mix (so max_mixed picks its checkpoint on mixed graphs).
+algorithms: [bfs, bellman_ford]
+shard_size: 5000
+
+splits:
+  train: {family: [er, er, grid, tree], n: [8, 16], avg_degree: [3, 8], connected: false,
+          w_range: [0.0, 1.0], count: 20000, seed: 9000}
+  val:   {family: [er, er, grid, tree], n: 16, avg_degree: [3, 8], connected: false,
+          w_range: [0.0, 1.0], count: 1000, seed: 9100}

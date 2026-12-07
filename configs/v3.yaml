@@ -1,0 +1,35 @@
+# v3 test sets: what breaks the model besides size? Evaluation only; the models are the
+# v2 checkpoints (trained on configs/v0.yaml: ER, n 8-16, weights 0-1, degree ~4.5).
+# Each group changes one thing and holds the rest at the training values.
+# Low-degree ER sets are not forced to be connected (that would bias the sample); nodes
+# the source can't reach point at themselves.
+algorithms: [bfs, bellman_ford]
+shard_size: 5000
+
+splits:
+  # A. Size with average degree fixed at 4.5 (v0's test sets let degree grow as 2 ln n).
+  size_d4.5_n16:  {family: er, n: 16,  avg_degree: 4.5, connected: false, count: 500, seed: 4016}
+  size_d4.5_n32:  {family: er, n: 32,  avg_degree: 4.5, connected: false, count: 500, seed: 4032}
+  size_d4.5_n64:  {family: er, n: 64,  avg_degree: 4.5, connected: false, count: 500, seed: 4064}
+  size_d4.5_n128: {family: er, n: 128, avg_degree: 4.5, connected: false, count: 500, seed: 4128}
+  size_d4.5_n256: {family: er, n: 256, avg_degree: 4.5, connected: false, count: 200, seed: 4256}
+
+  # B. Average degree with size fixed at n = 64.
+  deg_3:   {family: er, n: 64, avg_degree: 3,   connected: false, count: 500, seed: 5003}
+  deg_4.5: {family: er, n: 64, avg_degree: 4.5, connected: false, count: 500, seed: 5004}
+  deg_8:   {family: er, n: 64, avg_degree: 8,   connected: false, count: 500, seed: 5008}
+  deg_16:  {family: er, n: 64, avg_degree: 16,  connected: false, count: 500, seed: 5016}
+  deg_32:  {family: er, n: 64, avg_degree: 32,  connected: false, count: 500, seed: 5032}
+
+  # C. Graph shape. Grids are k x k with k = round(sqrt(n)); trees are uniform random.
+  grid_n16:  {family: grid, n: 16,  count: 300, seed: 6016}
+  grid_n64:  {family: grid, n: 64,  count: 300, seed: 6064}
+  grid_n256: {family: grid, n: 256, count: 100, seed: 6256}
+  tree_n16:  {family: tree, n: 16,  count: 300, seed: 7016}
+  tree_n64:  {family: tree, n: 64,  count: 300, seed: 7064}
+  tree_n256: {family: tree, n: 256, count: 100, seed: 7256}
+
+  # D. Edge weights, at the training size (ER, n = 16, default degree).
+  w_x10:   {family: er, n: 16, w_range: [0.0, 10.0], count: 1000, seed: 8010}
+  w_div10: {family: er, n: 16, w_range: [0.0, 0.1],  count: 1000, seed: 8001}
+  w_near:  {family: er, n: 16, w_range: [0.9, 1.0],  count: 1000, seed: 8009}

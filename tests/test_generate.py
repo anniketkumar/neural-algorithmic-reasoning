@@ -143,3 +143,14 @@ def test_config_rejects_bad_mixed_options(tmp_path, split):
     path.write_text(yaml.safe_dump(cfg))
     with pytest.raises(ValueError):
         load_config(path)
+
+
+@pytest.mark.parametrize("name", ["v3", "v3_mixed"])
+def test_v3_configs_are_valid_and_generate(tmp_path, name):
+    cfg = load_config(f"configs/{name}.yaml")
+    m = generate(cfg, tmp_path, scale=0.005)
+    assert set(m["splits"]) == set(cfg["splits"])
+    if name == "v3":
+        assert len(cfg["splits"]) == 19
+    else:
+        assert set(m["splits"]["train"]["families"]) == {"er", "grid", "tree"}
