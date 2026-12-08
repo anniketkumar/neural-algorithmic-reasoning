@@ -11,6 +11,10 @@ Metrics per split (all computed without any hints given to the model):
 * ``v0_parent_acc``: share of nodes whose predicted parent is exactly v0's choice (lower
   for BFS, where ties are common and any tied parent is correct).
 * ``graph_exact``: share of graphs where every node's parent is valid.
+* ``reached_parent_acc`` / ``unreached_parent_acc``: parent accuracy on nodes the source
+  can reach, and on nodes it can't (on a disconnected graph those must point at
+  themselves); ``unreached_share`` is the share of nodes in the second group. On a
+  connected dataset ``unreached_parent_acc`` is ``None``.
 * ``per_step_parent_acc``: parent accuracy after each processor step, against that
   step's hint; shows where in the execution mistakes start.
 * ``per_step_reached_acc`` (BFS) or ``per_step_dist_mae`` (Bellman-Ford).
@@ -47,6 +51,7 @@ def evaluate_split(model, dataset, device, batch_size: int = 32, step_multiplier
     algo = model.algo
     nodes = graphs = 0
     ok = v0_ok = graph_ok = 0
+    un_ok = un_nodes = 0
     step_ok: list[float] = []
     step_node: list[float] = []
     step_count: list[float] = []
@@ -60,6 +65,12 @@ def evaluate_split(model, dataset, device, batch_size: int = 32, step_multiplier
         v0_ok += (final == batch.parent_index).sum().item()
         per_graph = scatter(correct.float(), batch.batch, dim=0, reduce="min")
         graph_ok += per_graph.sum().item()
+        if algo == "bfs":
+            unreached = batch.hint_reached[:, -1] == 0
+        else:
+            unreached = batch.hint_dist_mask[:, -1] == 0
+        un_ok += correct[unreached].sum().item()
+        un_nodes += unreached.sum().item()
         nodes += batch.num_nodes
         graphs += batch.num_graphs
         sizes.extend(torch.bincount(batch.batch).tolist())
@@ -88,6 +99,9 @@ def evaluate_split(model, dataset, device, batch_size: int = 32, step_multiplier
         "parent_acc": ok / nodes,
         "v0_parent_acc": v0_ok / nodes,
         "graph_exact": graph_ok / graphs,
+        "reached_parent_acc": (ok - un_ok) / (nodes - un_nodes),
+        "unreached_parent_acc": un_ok / un_nodes if un_nodes else None,
+        "unreached_share": un_nodes / nodes,
         "per_step_parent_acc": [a / c for a, c in zip(step_ok, step_count, strict=True)],
     }
     key = "per_step_reached_acc" if algo == "bfs" else "per_step_dist_mae"

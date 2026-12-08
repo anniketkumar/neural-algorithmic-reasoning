@@ -17,6 +17,14 @@ CFG = {
         "val": {"family": "er", "n": 10, "count": 8, "seed": 52},
         "test_a": {"family": "er", "n": 10, "count": 8, "seed": 53},
         "test_b": {"family": "er", "n": 20, "count": 6, "seed": 54},
+        "test_sparse": {
+            "family": "er",
+            "n": 20,
+            "avg_degree": 1.5,
+            "connected": False,
+            "count": 6,
+            "seed": 55,
+        },
     },
 }
 
@@ -54,6 +62,8 @@ def test_oracle_scores_perfectly(root, algo):
     r = evaluate_split(Oracle(algo), NARDataset(root, "test_b", algo), torch.device("cpu"))
     assert r["graphs"] == 6 and r["nodes"] == 120 and r["n_mean"] == 20
     assert r["parent_acc"] == r["v0_parent_acc"] == r["graph_exact"] == 1.0
+    assert r["reached_parent_acc"] == 1.0 and r["unreached_parent_acc"] is None
+    assert r["unreached_share"] == 0.0
     assert all(a == 1.0 for a in r["per_step_parent_acc"])
     if algo == "bfs":
         assert all(a == 1.0 for a in r["per_step_reached_acc"])
@@ -129,3 +139,29 @@ def test_cli_run_and_plot(root, tmp_path):
     png = tmp_path / "plot.png"
     main(["plot", str(out), "--out", str(png)])
     assert png.stat().st_size > 1000
+
+
+@pytest.mark.parametrize("algo", ["bfs", "bellman_ford"])
+def test_unreached_nodes_scored_separately(root, algo):
+    ds = NARDataset(root, "test_sparse", algo)
+    r = evaluate_split(Oracle(algo), ds, torch.device("cpu"))
+    assert r["unreached_share"] > 0.2
+    assert r["reached_parent_acc"] == r["unreached_parent_acc"] == r["graph_exact"] == 1.0
+
+    class Wrong(Oracle):
+        """Oracle, except unreached nodes point at a neighbour instead of themselves."""
+
+        def forward(self, batch, steps):
+            preds = super().forward(batch, steps)
+            src, dst = batch.edge_index
+            other = torch.full((batch.num_nodes,), -1)
+            other[dst[src != dst]] = src[src != dst]
+            final = batch.hint_parent_index[:, -1].clone()
+            moved = (final == torch.arange(batch.num_nodes)) & (other >= 0)
+            final[moved] = other[moved]
+            preds[-1] = {**preds[-1], "parent": final}
+            return preds
+
+    w = evaluate_split(Wrong(algo), ds, torch.device("cpu"))
+    assert w["reached_parent_acc"] < 1.0 or w["unreached_parent_acc"] < 1.0
+    assert w["unreached_parent_acc"] < 1.0
