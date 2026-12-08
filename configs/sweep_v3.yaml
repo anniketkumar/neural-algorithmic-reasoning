@@ -1,0 +1,14 @@
+# v3 part E (optional): does training on more varied graphs fix the shift failures?
+#   python -m nar.generate --config configs/v3_mixed.yaml --out data/v3_mixed
+#   python -m nar.sweep --config configs/sweep_v3.yaml --out runs/v3 --dry-run
+# max_mixed is the v2 max baseline (same base config, cosine decay, 20 epochs) with only
+# the training data changed: half ER with average degree 3-8, a quarter grids, a quarter
+# trees, still 8-16 nodes. Its validation set uses the same mix, so it picks its
+# checkpoint on mixed graphs. Compare it with v2's max runs on the v3 test sets.
+base: configs/train_v1.yaml
+common:
+  lr_schedule: cosine
+algorithms: [bfs, bellman_ford]
+seeds: [0, 1, 2]
+variants:
+  max_mixed: {aggr: max, data: data/v3_mixed}

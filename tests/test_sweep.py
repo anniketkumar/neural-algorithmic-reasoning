@@ -77,3 +77,15 @@ def test_tiny_sweep_runs_then_resumes(tmp_path):
     assert second == {"total": 4, "done_before": 3, "trained": 1}
     third = run_sweep(sweep, out, only=only, overrides=overrides)
     assert third["trained"] == 0
+
+
+def test_v3_sweep_matches_v2_max_except_data():
+    with open("configs/sweep_v3.yaml") as f:
+        v3 = dict(expand(yaml.safe_load(f)))
+    v2 = dict(expand(_sweep()))
+    assert len(v3) == 6
+    for name, cfg in v3.items():
+        ref = v2[name.replace("max_mixed", "max")]
+        diff = {k for k in cfg if cfg[k] != ref[k]} - {"variant"}
+        assert diff == {"data"}, name
+        assert cfg["data"] == "data/v3_mixed"
