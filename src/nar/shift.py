@@ -172,9 +172,10 @@ def _subplots(n_panels: int):
     return plt, fig, axes[0]
 
 
-def _finish(plt, fig, ax_list, path, ylabel):
+def _finish(plt, fig, ax_list, path, ylabel, top=1.02):
     for ax in ax_list:
-        ax.set_ylim(0, 1.02)
+        ax.set_ylim(0, top)
+        ax.set_yticks(np.linspace(0, 1, 6))
         ax.set_ylabel(ylabel)
         ax.grid(alpha=0.3)
         ax.spines[["top", "right"]].set_visible(False)
@@ -260,8 +261,9 @@ def bar_plot(groups, group: str, path, metric="graph_exact", reference=None) -> 
                 ax.vlines(x, np.min(c), np.max(c), color="#333333", lw=1)
         ax.set_xticks(range(len(labels)), labels, rotation=30, ha="right", fontsize=8)
         ax.set_title(f"{ALGO_NAMES[algo]}: {GROUPS[group][1]}")
-        ax.legend(frameon=False, fontsize=8)
-    _finish(plt, fig, axes, path, METRIC_NAMES[metric])
+        # Above the 100% line, so bars that reach the top never hide the legend.
+        ax.legend(frameon=False, fontsize=8, loc="upper center", ncol=len(variants))
+    _finish(plt, fig, axes, path, METRIC_NAMES[metric], top=1.15)
     return True
 
 
