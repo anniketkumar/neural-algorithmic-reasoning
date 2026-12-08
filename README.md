@@ -5,21 +5,26 @@
 **A graph neural network that learns to execute BFS and Bellman-Ford step by step, trained
 on graphs of 8-16 nodes and tested on graphs up to 256 nodes (16x larger).**
 
-- **BFS: 100%** of parent pointers correct at every test size, on every graph, for all 3 seeds.
+- **BFS: 100%** of parent pointers correct on random graphs up to 256 nodes, for all 3 seeds
+  (v3 shows this is less robust on sparser graphs, trees and grids).
 - **Bellman-Ford: 99.5% to 98.4%** of parent pointers correct from 16 to 256 nodes; errors
   peak mid-execution and are partly repaired in later rounds.
 - **What matters (v2):** min/max aggregation beats sum/mean on both algorithms,
   step-by-step hints keep Bellman-Ford stable when run longer, and a decaying learning rate lifted
   Bellman-Ford's fully correct 256-node graphs from 5% to 21%.
+- **What breaks it (v3):** with degree held fixed, Bellman-Ford keeps 55% of 256-node
+  graphs fully correct (so v2's drop was partly density); high degree, long thin graphs
+  (trees, grids) and rescaled weights break it; training on varied graphs fixes what the
+  mix contains, not larger sizes or other weight scales.
 - Built from scratch: data generator with step-by-step traces, encode-process-decode
-  message-passing network (PyTorch Geometric), pointer decoders, 120+ tests checked
+  message-passing network (PyTorch Geometric), pointer decoders, 160+ tests checked
   against NetworkX.
 
 <img src="docs/v1_size_generalisation.png" alt="Parent accuracy vs test graph size for BFS and Bellman-Ford" width="520">
 
 The longer-term goal: pin down which design choices make out-of-distribution
 generalisation work, and which kinds of shift (size, degree, edge weights, graph family)
-break it. Details: [model](#model-v1), [results](#results-v1), [design choices](#results-v2-which-design-choices-matter), [data](#data-v0).
+break it. Details: [model](#model-v1), [results](#results-v1), [design choices](#results-v2-which-design-choices-matter), [what breaks it](#results-v3-what-breaks-the-model-besides-size), [data](#data-v0).
 
 ## Status
 
@@ -28,7 +33,7 @@ break it. Details: [model](#model-v1), [results](#results-v1), [design choices](
 | v0 | Data generator for BFS and Bellman-Ford with step-by-step hints | Done |
 | v1 | Encode-process-decode MPNN trained with hints | Done |
 | v2 | Design-choice experiments (aggregation, hints, gating, extra steps) | Done |
-| v3 | OOD robustness beyond size (degree, weight scale, graph family) | Planned |
+| v3 | OOD robustness beyond size (degree, weight scale, graph family) | Done |
 | v4 | Comparison on the CLRS-30 benchmark | Planned |
 
 ## Setup
@@ -252,6 +257,107 @@ python -m nar.compare evaluate --runs runs/v2 --data data/v0 --out results/v2
 python -m nar.compare report --results results/v2 --out docs/v2
 ```
 
+## Results (v3): what breaks the model besides size
+
+v1 and v2 tested bigger graphs, but in that data bigger also meant denser: average degree
+grew from 5.2 at n = 16 to 11.1 at n = 256. v3 changes **one thing at a time** and scores
+the v2 `max` and `min` models (3 seeds each, no retraining) on 19 new test sets:
+
+| Group | Test sets | What changes | Held fixed |
+| --- | --- | --- | --- |
+| A | n = 16, 32, 64, 128, 256 | size | average degree 4.5 (as in training) |
+| B | degree 3, 4.5, 8, 16, 32 | average degree | n = 64 |
+| C | grids and trees, n = 16, 64, 256 | graph shape (and far longer paths) | weights 0-1 |
+| D | weights x10, /10, 0.9-1.0 | edge weights | ER, n = 16 |
+
+A fourth model, **`max_mixed`**, is the v2 `max` setup trained on a varied mix instead: half
+ER graphs with degree 3-8, a quarter grids, a quarter trees, still 8-16 nodes (part E).
+Sparse ER test sets are not forced to be connected, so some nodes can't be reached; they
+must point at themselves, and no v2 model ever saw one in training. Each test set's steps,
+degree and unreachable share are in [docs/v3/v3_data_stats.md](docs/v3/v3_data_stats.md).
+As before, a difference counts as real only where the seed ranges don't overlap.
+
+**Graphs fully correct** (mean over 3 seeds, min-max in brackets; selected test sets, the
+rest are in [docs/v3/v3_table.md](docs/v3/v3_table.md)):
+
+| Test set | BF max | BF min | BF max_mixed | BFS max | BFS min | BFS max_mixed |
+| --- | --- | --- | --- | --- | --- | --- |
+| n = 256, degree 4.5 | 55.0 (41-64.5) | 56.5 (46.5-69.5) | 52.0 (50.5-55) | 65.5 (0.5-100) | 99.3 (98.5-100) | 100 |
+| n = 256, v2 (degree 11) | 21.2 (2-31.5) | 29.3 (13.5-42.5) | - | 100 | 100 | - |
+| degree 3, n = 64 | 82.9 (80.8-85.2) | 84.0 (81.8-87.4) | 91.2 (89.4-93) | 34.2 (3.4-68) | 89.3 (84.2-97.6) | 99.9 |
+| degree 32, n = 64 | 19.3 (13.8-25.8) | 22.5 (17.8-28.4) | 28.1 (26.8-29.4) | 100 | 100 | 100 |
+| grid, n = 64 | 64.2 (58.3-69.7) | 61.9 (37.3-77) | 88.0 (86.3-89) | 0 | 66.7 (0-100) | 100 |
+| tree, n = 64 | 62.9 (44-81.3) | 46.3 (9.3-87.7) | 89.4 (85-92.3) | 0 | 18.3 (0-29.3) | 43.3 (12-70.7) |
+| grid, n = 256 | 4.3 (4-5) | 2.3 (0-6) | 11.3 (10-14) | 0 | 33.0 (0-91) | 54.7 (0-100) |
+| tree, n = 256 | 22.3 (11-44) | 10.0 (0-23) | 24.3 (1-38) | 0 | 0 | 0.3 (0-1) |
+| weights x10 | 0 | 0 | 0 | 82.9 (49.9-100) | 99.4 (98.1-100) | 93.4 (80.3-100) |
+| weights /10 | 49.6 (47.1-53.7) | 47.8 (43.6-51.4) | 49.8 (47.4-52) | 100 | 100 | 100 |
+| weights 0.9-1.0 | 97.6 (95.7-98.7) | 97.2 (96.3-98) | 95.2 (93.5-96.7) | 100 | 100 | 100 |
+
+![Graphs fully correct vs size at fixed degree, with v2's growing-degree curve dashed](docs/v3/v3_size.png)
+
+What this shows:
+
+- **Part of v2's Bellman-Ford drop was density, not size.** At a fixed degree of 4.5, 55%
+  of 256-node graphs come out fully correct, against 21% in v2 where degree grew to 11 (no
+  overlap). Size still costs something: 98.6% at n = 16 falls to 55% at n = 256, as the
+  number of rounds doubles.
+- **Degree hurts Bellman-Ford on its own.** At n = 64, fully correct graphs fall from 88%
+  at degree 4.5 to 53% at 16 and 19% at 32, while per-node accuracy stays above 97%. A node
+  with 32 neighbours has 32 close offers to tell apart, and one slip spoils the graph.
+  BFS doesn't mind high degree at all (100%): more neighbours just means fewer rounds.
+- **The sparse, fixed-degree tests exposed two weak BFS seeds that v2 couldn't see.** In v2
+  every BFS `max` seed was perfect at n = 256. Here one seed gets 0.5% of 256-node graphs
+  right and 3% at degree 3. These are the two seeds whose validation accuracy sat at 99.94%
+  after epoch 2-4 (training loss stuck around 0.01, against 0.0001 for the third seed), so
+  their checkpoints are from epochs 1 and 2. v2's 256-node test graphs are dense and need
+  only 4.8 BFS rounds on average (7.0 here), which hid the problem. `min` stays at 99% or more, and `max_mixed` at 100%.
+- **Long, thin graphs are the hardest shift.** Trees and grids of 256 nodes need 24-38
+  rounds on average (up to 63), against at most 8 (BFS) and 10 (Bellman-Ford) in training. Bellman-Ford gets
+  4% of large grids and 22% of large trees fully right, and BFS almost none. Surprisingly,
+  BFS does worse than Bellman-Ford here, already on 16-node trees (`max` 15%, `min` 86%).
+- **Edge weights: scaling breaks Bellman-Ford, near-equal weights don't.** Multiplying all
+  weights by 10 (which doesn't change any shortest path) drops it to 0% fully correct and
+  25% of parents; dividing by 10 halves it. The weight encoder learned the training range,
+  not comparisons. Near-equal weights were predicted to be hard but are easy: with almost
+  equal costs the shortest path is simply the one with fewest edges.
+- **BFS shouldn't look at weights, and mostly doesn't.** One `max` seed (and one
+  `max_mixed` seed) loses graphs when weights are scaled x10: those models have learned to
+  depend on an input that is irrelevant to BFS. Seed ranges overlap 100%, so this is a
+  per-seed observation, not a general one. `min` is unaffected.
+- **Varied training fixes what it shows, but not what it doesn't.** `max_mixed` fixes BFS
+  almost everywhere (size, low degree, small grids and trees), gets unreachable nodes right
+  (Bellman-Ford at n = 256: 93.5%, against 55% and 66% for the v2 `max` and `min` models), and lifts
+  64-node grids and trees for Bellman-Ford from about 63% to 88-89%. It doesn't help with
+  what it was never shown: 256-node graphs, high degree, or other weight scales.
+
+![Graphs fully correct per graph shape](docs/v3/v3_shape.png)
+
+More figures: [degree](docs/v3/v3_degree.png), [weights](docs/v3/v3_weights.png); full
+tables with parent accuracy and accuracy on unreachable nodes:
+[docs/v3/v3_table.md](docs/v3/v3_table.md).
+
+**Predictions, written before running:** degree explains much of the v2 drop (yes, for
+Bellman-Ford); BFS stays at 100% at fixed degree (no, for two `max` seeds); max and min
+degrade gently with degree (per node yes, per graph no); shape is the hardest test and
+trees are easier than grids for Bellman-Ford (yes, and yes at n = 256); x10 weights hurt
+Bellman-Ford badly (yes, completely); near-equal weights hurt it somewhat (no); BFS ignores
+weights (mostly); varied training fixes degree and shape but not weights (partly: only
+at sizes it was shown).
+
+Evaluation only, except part E: 6 runs of 20 epochs on a Colab L4, about 12 min each.
+Per-model metrics are in `results/v3/`, part E's training logs in `results/v3_logs/`.
+Reproduce with `notebooks/03_shift_v3.ipynb`, or:
+
+```bash
+python -m nar.generate --config configs/v3.yaml --out data/v3
+python -m nar.shift evaluate --runs runs/v2 --data data/v3 --out results/v3
+python -m nar.generate --config configs/v3_mixed.yaml --out data/v3_mixed      # part E
+python -m nar.sweep --config configs/sweep_v3.yaml --out runs/v3
+python -m nar.shift evaluate --runs runs/v3 --data data/v3 --out results/v3 --variants max_mixed
+python -m nar.shift report --results results/v3 --v2-results results/v2 --out docs/v3
+```
+
 ## Layout
 
 ```
@@ -268,9 +374,11 @@ src/nar/train.py           training loop, checkpoints, logs
 src/nar/evaluate.py        per-size and per-step metrics (optionally with extra steps), plots
 src/nar/sweep.py           resumable grid of training runs from one YAML
 src/nar/compare.py         evaluate a sweep, comparison figures and table
+src/nar/shift.py           v3: score runs on the shift test sets, figures and tables
 configs/train_v1.yaml      v1 training settings (v2 options: lr_schedule, hints, gating)
 configs/sweep_v2.yaml      the v2 sweep: 6 variants x 2 algorithms x 3 seeds
-notebooks/                 00_explore_data, 01_train_v1, 02_sweep_v2
-results/                   v1 and v2 metrics and training logs
+configs/v3.yaml            the 19 v3 test sets; v3_mixed.yaml, sweep_v3.yaml: part E
+notebooks/                 00_explore_data, 01_train_v1, 02_sweep_v2, 03_shift_v3
+results/                   v1, v2 and v3 metrics and training logs
 tests/                     checked against NetworkX
 ```
