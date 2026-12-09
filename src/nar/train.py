@@ -23,7 +23,7 @@ import torch
 import yaml
 from torch.utils.data import Subset
 
-from nar.data import NARDataset, make_loader
+from nar.data import VALID_PARENTS, NARDataset, make_loader
 from nar.losses import parent_correct, total_loss
 from nar.model import NARModel
 
@@ -108,15 +108,20 @@ def train(cfg: dict) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     cfg["hints"] = hints = parse_bool(cfg.get("hints", True))
     cfg["gating"] = gating = parse_bool(cfg.get("gating", False))
+    # BFS ties: "ties" accepts any equally short parent (v1-v3), "exact" only the
+    # lowest-id one, as CLRS scores it (v4).
+    cfg["valid_parents"] = vp = cfg.get("valid_parents") or "ties"
+    if vp not in VALID_PARENTS:
+        raise ValueError(f"valid_parents must be one of {VALID_PARENTS}, got {vp!r}")
     (out / "config.json").write_text(json.dumps(cfg, indent=2) + "\n")
     set_seed(cfg["seed"])
     device = pick_device()
     algo = cfg["algo"]
 
-    train_ds = NARDataset(cfg["data"], cfg["train_split"], algo)
+    train_ds = NARDataset(cfg["data"], cfg["train_split"], algo, valid_parents=vp)
     if cfg.get("max_train_graphs"):
         train_ds = Subset(train_ds, range(min(cfg["max_train_graphs"], len(train_ds))))
-    val_ds = NARDataset(cfg["data"], cfg["val_split"], algo)
+    val_ds = NARDataset(cfg["data"], cfg["val_split"], algo, valid_parents=vp)
     train_loader = make_loader(train_ds, cfg["batch_size"], shuffle=True, seed=cfg["seed"])
     val_loader = make_loader(val_ds, 256)
 
@@ -163,6 +168,7 @@ def train(cfg: dict) -> dict:
                         "hints": hints,
                         "gating": gating,
                         "node_in": node_in,
+                        "valid_parents": vp,
                         "epoch": epoch,
                         "val_parent_acc": val_acc,
                     },
@@ -184,6 +190,7 @@ def load_model(path: str | Path, device: torch.device | None = None) -> NARModel
     node_in = ckpt.get("node_in", 1)  # checkpoints before v4 read the source flag only
     model = NARModel(ckpt["algo"], ckpt["hidden"], ckpt["aggr"], gating, node_in)
     model.load_state_dict(ckpt["state_dict"])
+    model.valid_parents = ckpt.get("valid_parents", "ties")  # how it is scored
     return model.to(device or "cpu").eval()
 
 
@@ -200,6 +207,7 @@ def build_config(argv: list[str] | None = None) -> dict:
         ("lr-schedule", str),
         ("hints", parse_bool),
         ("gating", parse_bool),
+        ("valid-parents", str),
         ("batch-size", int),
         ("hidden", int),
         ("aggr", str),

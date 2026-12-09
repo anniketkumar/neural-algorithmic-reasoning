@@ -6,6 +6,7 @@ val_split: val
 hidden: 128
 aggr: max
 gating: false         # true = gated update: new = g*candidate + (1-g)*old (v2)
+valid_parents: ties   # BFS ties: any equally short parent counts; exact = only v0's (v4/CLRS)
 hints: true           # false = supervise only the final parents, not each step (v2)
 batch_size: 32
 epochs: 20

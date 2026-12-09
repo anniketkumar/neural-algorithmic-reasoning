@@ -106,7 +106,7 @@ def evaluate(
         p for p in runs_dir.iterdir() if (p / DONE).exists() and parse_name(p.name)[1] in variants
     )
     device = pick_device()
-    datasets: dict[tuple[str, str], NARDataset] = {}
+    datasets: dict[tuple[str, str, str], NARDataset] = {}
     infos: dict[tuple[str, str], dict] = {}
     scored = 0
     print(f"{len(runs)} runs x {len(splits)} splits")
@@ -123,11 +123,13 @@ def evaluate(
             continue
         model = load_model(run / "best.pt", device)
         for s in todo:
-            key = (s, algo)
+            mode = getattr(model, "valid_parents", "ties")
+            key = (s, algo, mode)
             if key not in datasets:
-                datasets[key] = NARDataset(data, s, algo)
-                infos[key] = split_info(data, s, algo)
-            info = infos[key]
+                datasets[key] = NARDataset(data, s, algo, valid_parents=mode)
+            if (s, algo) not in infos:
+                infos[(s, algo)] = split_info(data, s, algo)
+            info = infos[(s, algo)]
             bs = 8 if info["T_mean"] > LONG_T else batch_size
             r = evaluate_split(model, datasets[key], device, batch_size=bs)
             rec["splits"][s] = {**r, **info}

@@ -133,10 +133,14 @@ def evaluate_runs(
         raise ValueError(f"runs mix algorithms: {sorted(algos)}")
     algo = algos.pop()
     out = {"algo": algo, "data": data, "runs": {}}
-    datasets = {s: NARDataset(data, s, algo) for s in splits}
+    datasets: dict[tuple[str, str], NARDataset] = {}
     for run, model in models.items():
         out["runs"][run] = {}
-        for s, ds in datasets.items():
+        mode = getattr(model, "valid_parents", "ties")  # score as the model was trained
+        for s in splits:
+            if (s, mode) not in datasets:
+                datasets[(s, mode)] = NARDataset(data, s, algo, valid_parents=mode)
+            ds = datasets[(s, mode)]
             r = evaluate_split(model, ds, device)
             if len(multipliers) > 1:
                 r["by_multiplier"] = {"1": {k: r[k] for k in SUMMARY_KEYS}}

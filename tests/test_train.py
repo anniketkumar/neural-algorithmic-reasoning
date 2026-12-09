@@ -183,3 +183,20 @@ def test_ties_keep_the_later_epoch(root, tmp_path, monkeypatch):
     result = train(build_config(args + ["--epochs", "3", "--hidden", "16"]))
     assert result["best_epoch"] == 3
     assert torch.load(tmp_path / "run" / "best.pt", weights_only=False)["epoch"] == 3
+
+
+def test_valid_parents_flag_and_checkpoint(root, tmp_path):
+    assert build_config(["--algo", "bfs", "--out", "x"])["valid_parents"] == "ties"
+    args = ["--algo", "bfs", "--out", str(tmp_path / "run"), "--data", str(root)]
+    cfg = build_config(args + ["--epochs", "1", "--hidden", "16", "--valid-parents", "exact"])
+    train(cfg)
+    ckpt_path = tmp_path / "run" / "best.pt"
+    assert torch.load(ckpt_path, weights_only=False)["valid_parents"] == "exact"
+    assert load_model(ckpt_path).valid_parents == "exact"
+    # An older checkpoint without the entry loads as "ties".
+    old = torch.load(ckpt_path, weights_only=False)
+    del old["valid_parents"]
+    torch.save(old, tmp_path / "old.pt")
+    assert load_model(tmp_path / "old.pt").valid_parents == "ties"
+    with pytest.raises(ValueError):
+        train(build_config(args + ["--epochs", "1", "--valid-parents", "loose"]))

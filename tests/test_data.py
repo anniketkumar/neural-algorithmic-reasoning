@@ -206,3 +206,26 @@ def test_unreached_nodes_point_to_themselves(split_root, algo):
             for v in set(range(d.num_nodes)) - reach:
                 assert {int(u) for u in src[(dst == v) & valid]} == {v}
                 assert int(d.hint_parent_index[v, t]) == v
+
+
+def test_exact_mode_accepts_only_v0_parent(root):
+    for rec in load_split(root, "train"):
+        ties = record_to_data(rec, "bfs")
+        exact = record_to_data(rec, "bfs", valid_parents="exact")
+        src, dst = exact.edge_index
+        for t in range(exact.hint_parent_valid.shape[1]):
+            valid = exact.hint_parent_valid[:, t]
+            counts = torch.bincount(dst[valid], minlength=exact.num_nodes)
+            assert (counts == 1).all()  # exactly one acceptable parent per node
+            assert torch.equal(src[valid][torch.argsort(dst[valid])], exact.hint_parent_index[:, t])
+            assert not (valid & ~ties.hint_parent_valid[:, t]).any()  # a subset of "ties"
+    # Bellman-Ford is exact either way.
+    rec = load_split(root, "train")[0]
+    a = record_to_data(rec, "bellman_ford")
+    b = record_to_data(rec, "bellman_ford", valid_parents="exact")
+    assert torch.equal(a.hint_parent_valid, b.hint_parent_valid)
+
+
+def test_bad_valid_parents_mode(root):
+    with pytest.raises(ValueError):
+        record_to_data(load_split(root, "train")[0], "bfs", valid_parents="loose")

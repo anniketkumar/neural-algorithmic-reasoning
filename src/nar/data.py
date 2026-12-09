@@ -16,6 +16,8 @@ Each record becomes one ``NARData`` object for one algorithm. Conventions:
   unique) that is exactly the v0 parent. For BFS about 40% of nodes have several
   equally short parents; v0 picks the lowest id, but node ids are not model inputs, so
   that choice is unlearnable. Any neighbour one layer closer to the source is accepted.
+  With ``valid_parents="exact"`` only v0's own parent counts, as in the CLRS benchmark,
+  whose data gives each node a position input so the lowest-id rule can be learned.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from torch_geometric.loader import DataLoader
 from nar.generate import load_split
 
 ALGOS = ("bfs", "bellman_ford")
+VALID_PARENTS = ("ties", "exact")  # BFS: accept any tied parent, or only v0's own choice
 
 # Per-node hint tensors of shape (n, T_pad): concatenate along nodes, not along time.
 _NODE_FIRST = {"hint_parent_index", "hint_reached", "hint_dist", "hint_dist_mask"}
@@ -57,10 +60,14 @@ def _pad_steps(hint: torch.Tensor, T_pad: int) -> torch.Tensor:
     return hint.T.contiguous()
 
 
-def record_to_data(rec: dict, algo: str, T_pad: int | None = None) -> NARData:
+def record_to_data(
+    rec: dict, algo: str, T_pad: int | None = None, valid_parents: str = "ties"
+) -> NARData:
     """Convert one v0 record into a graph for ``algo`` (``"bfs"`` or ``"bellman_ford"``)."""
     if algo not in ALGOS:
         raise ValueError(f"algo must be one of {ALGOS}, got {algo!r}")
+    if valid_parents not in VALID_PARENTS:
+        raise ValueError(f"valid_parents must be one of {VALID_PARENTS}, got {valid_parents!r}")
     n = rec["n"]
     T = rec[f"{algo}/T"]
     T_pad = T if T_pad is None else T_pad
@@ -84,7 +91,7 @@ def record_to_data(rec: dict, algo: str, T_pad: int | None = None) -> NARData:
         T=torch.tensor([T]),
         num_nodes=n,
     )
-    data.hint_parent_valid = _valid_parents(rec, algo, edge_index, T_pad)
+    data.hint_parent_valid = _valid_parents(rec, algo, edge_index, T_pad, valid_parents)
     data.parent_valid = data.hint_parent_valid[:, -1].clone()
     if algo == "bfs":
         data.hint_reached = _pad_steps(rec["bfs/hints/reached"].float(), T_pad)
@@ -96,11 +103,13 @@ def record_to_data(rec: dict, algo: str, T_pad: int | None = None) -> NARData:
     return data
 
 
-def _valid_parents(rec: dict, algo: str, edge_index: torch.Tensor, T_pad: int) -> torch.Tensor:
+def _valid_parents(
+    rec: dict, algo: str, edge_index: torch.Tensor, T_pad: int, mode: str = "ties"
+) -> torch.Tensor:
     """(M, T_pad) bool: is edge u -> v an acceptable "parent of v" at step t?"""
     src, dst = edge_index
     parent = _pad_steps(rec[f"{algo}/hints/parent"].long(), T_pad)  # (n, T_pad)
-    if algo == "bellman_ford":
+    if algo == "bellman_ford" or mode == "exact":
         return src.unsqueeze(1) == parent[dst]  # exactly the v0 parent
     # BFS: depth[v] = the step at which v is first reached (its BFS distance). A node the
     # source never reaches (another component) gets depth T_pad, i.e. "never": it is
@@ -122,7 +131,14 @@ class NARDataset(Dataset):
     the hint tensors of any batch line up.
     """
 
-    def __init__(self, root: str | Path, split: str, algo: str, T_pad: int | None = None):
+    def __init__(
+        self,
+        root: str | Path,
+        split: str,
+        algo: str,
+        T_pad: int | None = None,
+        valid_parents: str = "ties",
+    ):
         # A split may hold records for several algorithms on different graphs (CLRS data);
         # keep the ones that have this algorithm's trace.
         records = [r for r in load_split(root, split) if f"{algo}/T" in r]
@@ -131,7 +147,8 @@ class NARDataset(Dataset):
         self.T_pad = T_pad or max(r[f"{algo}/T"] for r in records)
         self.algo = algo
         self.split = split
-        self.graphs = [record_to_data(r, algo, self.T_pad) for r in records]
+        self.valid_parents = valid_parents
+        self.graphs = [record_to_data(r, algo, self.T_pad, valid_parents) for r in records]
 
     def __len__(self) -> int:
         return len(self.graphs)

@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from nar.data import NARDataset
-from nar.evaluate import evaluate_split, main
+from nar.evaluate import evaluate_runs, evaluate_split, main
 from nar.generate import generate
 from nar.model import NARModel
 from nar.train import build_config, train
@@ -165,3 +165,17 @@ def test_unreached_nodes_scored_separately(root, algo):
     w = evaluate_split(Wrong(algo), ds, torch.device("cpu"))
     assert w["reached_parent_acc"] < 1.0 or w["unreached_parent_acc"] < 1.0
     assert w["unreached_parent_acc"] < 1.0
+
+
+def test_exact_model_is_scored_with_exact_parents(root, tmp_path):
+    runs = {}
+    for mode in ("ties", "exact"):
+        runs[mode] = str(tmp_path / mode)
+        args = ["--algo", "bfs", "--out", runs[mode], "--data", str(root)]
+        train(build_config(args + ["--epochs", "1", "--hidden", "16", "--valid-parents", mode]))
+    res = evaluate_runs(list(runs.values()), str(root), splits=["test_a"])["runs"]
+    exact = res[runs["exact"]]["test_a"]
+    # With one acceptable parent per node, "parent_acc" is the CLRS exact-parent metric.
+    assert exact["parent_acc"] == pytest.approx(exact["v0_parent_acc"])
+    ties = res[runs["ties"]]["test_a"]
+    assert ties["parent_acc"] >= ties["v0_parent_acc"]
