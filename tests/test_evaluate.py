@@ -1,10 +1,15 @@
 import json
+import os
+import sys
+import types
+import zipfile
 
+import numpy as np
 import pytest
 import torch
 
 from nar.data import NARDataset
-from nar.evaluate import evaluate_runs, evaluate_split, main
+from nar.evaluate import clrs_pointer_score, evaluate_runs, evaluate_split, main
 from nar.generate import generate
 from nar.model import NARModel
 from nar.train import build_config, train
@@ -62,6 +67,7 @@ def test_oracle_scores_perfectly(root, algo):
     r = evaluate_split(Oracle(algo), NARDataset(root, "test_b", algo), torch.device("cpu"))
     assert r["graphs"] == 6 and r["nodes"] == 120 and r["n_mean"] == 20
     assert r["parent_acc"] == r["v0_parent_acc"] == r["graph_exact"] == 1.0
+    assert r["clrs_score"] == 1.0
     assert r["reached_parent_acc"] == 1.0 and r["unreached_parent_acc"] is None
     assert r["unreached_share"] == 0.0
     assert all(a == 1.0 for a in r["per_step_parent_acc"])
@@ -92,6 +98,9 @@ def test_untrained_model_scores_in_range(root):
     r = evaluate_split(NARModel("bfs", h=16), NARDataset(root, "test_a", "bfs"), "cpu")
     assert 0.0 <= r["graph_exact"] <= r["parent_acc"] <= 1.0
     assert r["v0_parent_acc"] <= r["parent_acc"]
+    # Pooled over all nodes, exact parent: the same count as v0_parent_acc, computed
+    # separately from per-graph node ids.
+    assert r["clrs_score"] == pytest.approx(r["v0_parent_acc"])
 
 
 def test_cli_run_and_plot(root, tmp_path):
@@ -179,3 +188,77 @@ def test_exact_model_is_scored_with_exact_parents(root, tmp_path):
     assert exact["parent_acc"] == pytest.approx(exact["v0_parent_acc"])
     ties = res[runs["ties"]]["test_a"]
     assert ties["parent_acc"] >= ties["v0_parent_acc"]
+
+
+# Hand-made predictions for two 4-node graphs, as CLRS stores them: [graphs, nodes].
+TRUTH = np.array([[0, 0, 1, 1], [2, 2, 2, 1]])
+PRED = np.array([[0, 0, 1, 2], [2, 3, 2, 1]])  # 6 of 8 right
+
+
+def test_clrs_pointer_score_by_hand():
+    assert clrs_pointer_score(PRED, TRUTH) == 0.75
+    assert clrs_pointer_score(TRUTH, TRUTH) == 1.0
+    # Pooled over nodes, not averaged per graph: 3/4 and 1/2 right with 4 and 2 nodes.
+    pred = np.array([0, 0, 1, 2, 5, 4])
+    truth = np.array([0, 0, 1, 1, 5, 5])
+    assert clrs_pointer_score(pred, truth) == pytest.approx(4 / 6)
+    with pytest.raises(ValueError):
+        clrs_pointer_score(PRED, TRUTH[:1])
+
+
+def _load_clrs_evaluation(wheel):
+    """Import ``clrs/_src/evaluation.py`` from the dm-clrs wheel, unchanged.
+
+    Its imports pull in JAX and TensorFlow, which only the parts we don't call use, so
+    small stand-ins for them are enough. The ``clrs`` package's ``__init__`` (models,
+    samplers) is skipped too.
+    """
+    saved = dict(sys.modules)
+    jax = types.ModuleType("jax")
+    jax.Array = np.ndarray
+    jax.tree_util = types.SimpleNamespace(register_pytree_node_class=lambda c: c)
+    chex = types.ModuleType("chex")
+    chex.Array = np.ndarray
+    clrs = types.ModuleType("clrs")
+    clrs.__path__ = []
+    src = types.ModuleType("clrs._src")
+    src.__path__ = []
+    tf = types.ModuleType("tensorflow")
+    tf.Tensor = np.ndarray
+    stubs = {"jax": jax, "jax.numpy": np, "tensorflow": tf}
+    sys.modules.update(stubs | {"chex": chex, "clrs": clrs, "clrs._src": src})
+    try:
+        z = zipfile.ZipFile(wheel)
+        mods = {}
+        for name in ("specs", "probing", "evaluation"):
+            mod = types.ModuleType(f"clrs._src.{name}")
+            sys.modules[mod.__name__] = mod
+            setattr(src, name, mod)
+            exec(compile(z.read(f"clrs/_src/{name}.py"), name, "exec"), mod.__dict__)
+            mods[name] = mod
+        return mods
+    finally:
+        sys.modules.clear()
+        sys.modules.update(saved)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("NAR_CLRS_WHEEL"), reason="set NAR_CLRS_WHEEL to dm_clrs-2.0.3 .whl"
+)
+def test_matches_clrs_own_code():
+    m = _load_clrs_evaluation(os.environ["NAR_CLRS_WHEEL"])
+    specs, probing, evaluation = m["specs"], m["probing"], m["evaluation"]
+
+    def pi(data):
+        return probing.DataPoint("pi", specs.Location.NODE, specs.Type.POINTER, data)
+
+    rng = np.random.default_rng(0)
+    cases = [(PRED, TRUTH), (TRUTH, TRUTH)]
+    for _ in range(20):  # random 32 x 64 test sets, like the CLRS test split
+        truth = rng.integers(0, 64, (32, 64))
+        pred = np.where(rng.random(truth.shape) < rng.random(), truth, rng.integers(0, 64))
+        cases.append((pred, truth))
+    for pred, truth in cases:
+        theirs = evaluation.evaluate((pi(truth),), {"pi": pi(pred)})
+        assert theirs["score"] == theirs["pi"]  # pi is the only output
+        assert clrs_pointer_score(pred, truth) == pytest.approx(theirs["score"], abs=1e-12)

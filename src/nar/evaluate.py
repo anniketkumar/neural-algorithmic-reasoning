@@ -11,6 +11,9 @@ Metrics per split (all computed without any hints given to the model):
 * ``v0_parent_acc``: share of nodes whose predicted parent is exactly v0's choice (lower
   for BFS, where ties are common and any tied parent is correct).
 * ``graph_exact``: share of graphs where every node's parent is valid.
+* ``clrs_score``: CLRS-30's own score for the ``pi`` output (see ``clrs_pointer_score``):
+  share of all nodes, pooled over the whole split, whose predicted parent is exactly the
+  reference one. Always strict, whatever ``valid_parents`` mode the model was trained in.
 * ``reached_parent_acc`` / ``unreached_parent_acc``: parent accuracy on nodes the source
   can reach, and on nodes it can't (on a disconnected graph those must point at
   themselves); ``unreached_share`` is the share of nodes in the second group. On a
@@ -42,6 +45,24 @@ from nar.train import load_model, pick_device, steps_for
 DEFAULT_SPLITS = ["test_id", "test_n32", "test_n64", "test_n128", "test_n256"]
 
 
+def clrs_pointer_score(pred, truth) -> float:
+    """CLRS-30's score for a node-pointer output, such as ``pi`` in BFS and Bellman-Ford.
+
+    Copied from dm-clrs 2.0.3, ``clrs/_src/evaluation.py``:
+    ``_EVAL_FN[Type.POINTER] = lambda pred, truth: np.mean((pred == truth) * 1.0)``.
+    ``clrs/examples/run.py`` (``collect_and_eval``) concatenates the predictions for the
+    whole split first and calls it once, so every node of every graph counts equally
+    (the papers call this "micro-F1"). BFS and Bellman-Ford have one output, ``pi``, so
+    this is also their overall ``score``.
+
+    ``pred`` and ``truth`` hold each node's parent as a node index within its own graph.
+    """
+    pred, truth = np.asarray(pred), np.asarray(truth)
+    if pred.shape != truth.shape:
+        raise ValueError(f"shape mismatch: {pred.shape} vs {truth.shape}")
+    return float(np.mean((pred == truth) * 1.0))
+
+
 @torch.no_grad()
 def evaluate_split(model, dataset, device, batch_size: int = 32, step_multiplier: int = 1) -> dict:
     """Score ``model`` on ``dataset``, running ``step_multiplier`` times the needed steps."""
@@ -56,6 +77,8 @@ def evaluate_split(model, dataset, device, batch_size: int = 32, step_multiplier
     step_node: list[float] = []
     step_count: list[float] = []
     sizes = []
+    clrs_pred: list[np.ndarray] = []
+    clrs_truth: list[np.ndarray] = []
     for batch in make_loader(dataset, batch_size):
         batch = batch.to(device)
         preds = model(batch, step_multiplier * steps_for(batch))
@@ -63,6 +86,9 @@ def evaluate_split(model, dataset, device, batch_size: int = 32, step_multiplier
         correct = parent_correct(final, batch.edge_index, batch.parent_valid)
         ok += correct.sum().item()
         v0_ok += (final == batch.parent_index).sum().item()
+        offset = batch.ptr[batch.batch]  # node ids within each graph, as CLRS stores them
+        clrs_pred.append((final - offset).cpu().numpy())
+        clrs_truth.append((batch.parent_index - offset).cpu().numpy())
         per_graph = scatter(correct.float(), batch.batch, dim=0, reduce="min")
         graph_ok += per_graph.sum().item()
         if algo == "bfs":
@@ -99,6 +125,7 @@ def evaluate_split(model, dataset, device, batch_size: int = 32, step_multiplier
         "parent_acc": ok / nodes,
         "v0_parent_acc": v0_ok / nodes,
         "graph_exact": graph_ok / graphs,
+        "clrs_score": clrs_pointer_score(np.concatenate(clrs_pred), np.concatenate(clrs_truth)),
         "reached_parent_acc": (ok - un_ok) / (nodes - un_nodes),
         "unreached_parent_acc": un_ok / un_nodes if un_nodes else None,
         "unreached_share": un_nodes / nodes,
@@ -110,7 +137,7 @@ def evaluate_split(model, dataset, device, batch_size: int = 32, step_multiplier
     return result
 
 
-SUMMARY_KEYS = ("parent_acc", "v0_parent_acc", "graph_exact")
+SUMMARY_KEYS = ("parent_acc", "v0_parent_acc", "graph_exact", "clrs_score")
 
 
 def evaluate_runs(
@@ -155,7 +182,7 @@ def evaluate_runs(
             )
             print(
                 f"{run:>24} {s:>10}  n={r['n_mean']:5.0f}  parent acc {r['parent_acc']:.4f}"
-                f"  graph exact {r['graph_exact']:.4f}{extra}"
+                f"  graph exact {r['graph_exact']:.4f}  clrs {r['clrs_score']:.4f}{extra}"
             )
     return out
 
