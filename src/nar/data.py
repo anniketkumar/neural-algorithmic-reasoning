@@ -69,8 +69,11 @@ def record_to_data(rec: dict, algo: str, T_pad: int | None = None) -> NARData:
     edge_index = torch.cat([rec["edge_index"], torch.stack([loops, loops])], dim=1)
     edge_attr = torch.cat([rec["edge_w"], torch.zeros(n)]).unsqueeze(-1).float()
 
+    # Node inputs: the is-source flag, plus CLRS's position scalar when the record has one.
     x = torch.zeros(n, 1)
     x[rec["source"], 0] = 1.0
+    if "pos" in rec:
+        x = torch.cat([x, rec["pos"].float().view(n, 1)], dim=1)
 
     data = NARData(
         x=x,
@@ -120,7 +123,9 @@ class NARDataset(Dataset):
     """
 
     def __init__(self, root: str | Path, split: str, algo: str, T_pad: int | None = None):
-        records = load_split(root, split)
+        # A split may hold records for several algorithms on different graphs (CLRS data);
+        # keep the ones that have this algorithm's trace.
+        records = [r for r in load_split(root, split) if f"{algo}/T" in r]
         if not records:
             raise FileNotFoundError(f"no shards found for split {split!r} under {root}")
         self.T_pad = T_pad or max(r[f"{algo}/T"] for r in records)

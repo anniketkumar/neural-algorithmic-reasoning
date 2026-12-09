@@ -150,12 +150,15 @@ class NARModel(nn.Module):
     with hint index ``t + 1``; the last one is the model's output.
     """
 
-    def __init__(self, algo: str, h: int = 128, aggr: str = "max", gating: bool = False):
+    def __init__(
+        self, algo: str, h: int = 128, aggr: str = "max", gating: bool = False, node_in: int = 1
+    ):
         super().__init__()
         if algo not in ("bfs", "bellman_ford"):
             raise ValueError(f"unknown algo {algo!r}")
-        self.algo, self.h = algo, h
-        self.node_enc = nn.Linear(1, h)  # is-source flag -> z
+        self.algo, self.h, self.node_in = algo, h, node_in
+        # Node inputs -> z: the is-source flag (node_in = 1), plus CLRS's position (2).
+        self.node_enc = nn.Linear(node_in, h)
         self.edge_enc = nn.Linear(1, h)  # weight -> e
         self.processor = Processor(h, aggr, gating)
         self.pointer = PointerDecoder(h)

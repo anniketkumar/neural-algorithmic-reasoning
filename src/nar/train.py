@@ -120,7 +120,8 @@ def train(cfg: dict) -> dict:
     train_loader = make_loader(train_ds, cfg["batch_size"], shuffle=True, seed=cfg["seed"])
     val_loader = make_loader(val_ds, 256)
 
-    model = NARModel(algo, h=cfg["hidden"], aggr=cfg["aggr"], gating=gating).to(device)
+    node_in = val_ds.graphs[0].x.shape[1]  # 1, or 2 when the data has CLRS positions
+    model = NARModel(algo, cfg["hidden"], cfg["aggr"], gating, node_in).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"])
     scheduler = make_scheduler(opt, cfg.get("lr_schedule", "constant"), cfg["epochs"])
     n_params = sum(p.numel() for p in model.parameters())
@@ -161,6 +162,7 @@ def train(cfg: dict) -> dict:
                         "aggr": cfg["aggr"],
                         "hints": hints,
                         "gating": gating,
+                        "node_in": node_in,
                         "epoch": epoch,
                         "val_parent_acc": val_acc,
                     },
@@ -179,7 +181,8 @@ def load_model(path: str | Path, device: torch.device | None = None) -> NARModel
     ckpt = torch.load(path, map_location=device or "cpu", weights_only=False)
     # v1 checkpoints have no "gating" entry: they are ungated.
     gating = ckpt.get("gating", False)
-    model = NARModel(ckpt["algo"], h=ckpt["hidden"], aggr=ckpt["aggr"], gating=gating)
+    node_in = ckpt.get("node_in", 1)  # checkpoints before v4 read the source flag only
+    model = NARModel(ckpt["algo"], ckpt["hidden"], ckpt["aggr"], gating, node_in)
     model.load_state_dict(ckpt["state_dict"])
     return model.to(device or "cpu").eval()
 
