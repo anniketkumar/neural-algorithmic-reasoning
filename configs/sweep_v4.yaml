@@ -1,0 +1,20 @@
+# v4: our model on the standard CLRS-30 setup for BFS and Bellman-Ford.
+#   python -m nar.clrs_data --out data/clrs        # official data, converted (86 MB download)
+#   python -m nar.sweep --config configs/sweep_v4.yaml --out runs/v4 --dry-run
+# Everything that defines the exam comes from CLRS: the 1,000 training graphs (n = 16),
+# the 32 validation graphs used to pick the checkpoint, and (scored afterwards) the 32
+# test graphs at n = 64. The training length matches CLRS's own script
+# (clrs/examples/run.py: 10,000 steps of batch 32, lr 0.001, hidden 128, grad clip 1.0):
+# 1,000 graphs / 32 = 32 batches per epoch, so 320 epochs = 10,240 steps.
+# Only the model is ours: the v2 max baseline (cosine decay), plus CLRS's pos input
+# (picked up from the data), trained to pick CLRS's exact BFS parent.
+base: configs/train_v1.yaml
+common:
+  data: data/clrs
+  lr_schedule: cosine
+  valid_parents: exact
+  epochs: 320
+algorithms: [bfs, bellman_ford]
+seeds: [0, 1, 2]
+variants:
+  std: {aggr: max}

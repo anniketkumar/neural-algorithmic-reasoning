@@ -89,3 +89,17 @@ def test_v3_sweep_matches_v2_max_except_data():
         diff = {k for k in cfg if cfg[k] != ref[k]} - {"variant"}
         assert diff == {"data"}, name
         assert cfg["data"] == "data/v3_mixed"
+
+
+def test_v4_sweep_is_v2_max_on_clrs_with_clrs_steps():
+    with open("configs/sweep_v4.yaml") as f:
+        v4 = dict(expand(yaml.safe_load(f)))
+    v2 = dict(expand(_sweep()))
+    assert len(v4) == 6
+    for name, cfg in v4.items():
+        ref = v2[name.replace("std", "max")]
+        diff = {k for k in cfg if cfg[k] != ref[k]} - {"variant"}
+        assert diff == {"data", "valid_parents", "epochs"}, name
+        assert cfg["data"] == "data/clrs" and cfg["valid_parents"] == "exact"
+        # CLRS trains for 10,000 steps of 32 graphs; 1,000 graphs give 32 batches/epoch.
+        assert cfg["epochs"] * -(-1000 // cfg["batch_size"]) >= 10_000

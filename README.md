@@ -375,10 +375,13 @@ src/nar/evaluate.py        per-size and per-step metrics (optionally with extra 
 src/nar/sweep.py           resumable grid of training runs from one YAML
 src/nar/compare.py         evaluate a sweep, comparison figures and table
 src/nar/shift.py           v3: score runs on the shift test sets, figures and tables
+src/nar/clrs_data.py       v4: download and convert the official CLRS-30 BFS/Bellman-Ford data
+src/nar/clrs_report.py     v4: our CLRS-30 scores next to the published ones
 configs/train_v1.yaml      v1 training settings (v2 options: lr_schedule, hints, gating)
 configs/sweep_v2.yaml      the v2 sweep: 6 variants x 2 algorithms x 3 seeds
 configs/v3.yaml            the 19 v3 test sets; v3_mixed.yaml, sweep_v3.yaml: part E
-notebooks/                 00_explore_data, 01_train_v1, 02_sweep_v2, 03_shift_v3
+configs/sweep_v4.yaml      v4: the v2 max model on CLRS-30, 2 algorithms x 3 seeds
+notebooks/                 00_explore_data, 01_train_v1, 02_sweep_v2, 03_shift_v3, 04_clrs_v4
 results/                   v1, v2 and v3 metrics and training logs
 tests/                     checked against NetworkX
 ```
