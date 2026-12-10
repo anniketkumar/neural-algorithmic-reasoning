@@ -16,15 +16,19 @@ on graphs of 8-16 nodes and tested on graphs up to 256 nodes (16x larger).**
   graphs fully correct (so v2's drop was partly density); high degree, long thin graphs
   (trees, grids) and rescaled weights break it; training on varied graphs fixes what the
   mix contains, not larger sizes or other weight scales.
+- **On the CLRS-30 benchmark (v4):** BFS 100% and Bellman-Ford 94.9% on the official
+  test set, above the benchmark's original MPNN and PGN baselines (92.0 and 93.0) and below
+  the stronger Triplet-GMPNN (97.4). On SALSA-CLRS's 1,600-node Delaunay graphs, BFS
+  keeps 70-78% of parents right against 56% for the best published baseline.
 - Built from scratch: data generator with step-by-step traces, encode-process-decode
-  message-passing network (PyTorch Geometric), pointer decoders, 160+ tests checked
+  message-passing network (PyTorch Geometric), pointer decoders, 190+ tests checked
   against NetworkX.
 
 <img src="docs/v1_size_generalisation.png" alt="Parent accuracy vs test graph size for BFS and Bellman-Ford" width="520">
 
 The longer-term goal: pin down which design choices make out-of-distribution
 generalisation work, and which kinds of shift (size, degree, edge weights, graph family)
-break it. Details: [model](#model-v1), [results](#results-v1), [design choices](#results-v2-which-design-choices-matter), [what breaks it](#results-v3-what-breaks-the-model-besides-size), [data](#data-v0).
+break it. Details: [model](#model-v1), [results](#results-v1), [design choices](#results-v2-which-design-choices-matter), [what breaks it](#results-v3-what-breaks-the-model-besides-size), [benchmark](#results-v4-how-it-compares-on-the-clrs-30-benchmark), [data](#data-v0).
 
 ## Status
 
@@ -34,7 +38,7 @@ break it. Details: [model](#model-v1), [results](#results-v1), [design choices](
 | v1 | Encode-process-decode MPNN trained with hints | Done |
 | v2 | Design-choice experiments (aggregation, hints, gating, extra steps) | Done |
 | v3 | OOD robustness beyond size (degree, weight scale, graph family) | Done |
-| v4 | Comparison on the CLRS-30 benchmark | Planned |
+| v4 | Comparison on the CLRS-30 benchmark (and SALSA-CLRS for BFS) | Done |
 
 ## Setup
 
@@ -358,6 +362,128 @@ python -m nar.shift evaluate --runs runs/v3 --data data/v3 --out results/v3 --va
 python -m nar.shift report --results results/v3 --v2-results results/v2 --out docs/v3
 ```
 
+## Results (v4): how it compares on the CLRS-30 benchmark
+
+Every number before v4 comes from our own data and rules. v4 runs the same model on the
+standard benchmark papers use, so it can be put next to published results.
+**[CLRS-30](https://github.com/google-deepmind/clrs)** (Veličković et al., 2022) fixes the
+data, sizes and metric for 30 textbook algorithms, BFS and Bellman-Ford among them. Only
+the model is ours:
+
+| | CLRS-30 (v4) | Our earlier runs (v1-v3) |
+| --- | --- | --- |
+| Training data | CLRS's own 1,000 graphs, all n = 16 | 20,000 graphs, n = 8-16 |
+| Checkpoint picked on | CLRS's 32 validation graphs, n = 16 | 1,000 graphs, n = 16 |
+| Test data | CLRS's 32 graphs, n = 64 | our own, n = 16-256 |
+| Graphs | ER with p = 0.25, not forced connected: average degree 3.8 at n = 16 but **16 at n = 64** | ER with p = 2 ln n / n, connected |
+| BFS ties | only CLRS's parent (lowest index) counts | any equally short parent counts |
+| Score | share of all test nodes whose parent is exactly CLRS's | parent accuracy, graphs fully correct |
+
+The data is the official `CLRS30_v1.0.0` release, converted by `nar.clrs_data`. Our own
+BFS and Bellman-Ford reproduce CLRS's output and number of steps on all 2,128 samples, so
+the hints are the same. The model is the v2 `max` setup, plus two small changes to read
+CLRS's inputs: a second node input, `pos` = node index / n, and training against the exact
+BFS parent (`valid_parents: exact`). That way the model can learn CLRS's tie-break. It
+trains for 10,240 steps of 32 graphs (320 epochs), matching CLRS's own training script
+(10,000 steps, batch 32, learning rate 0.001, hidden size 128). Our learning rate decays
+(cosine) where theirs is constant. The score is CLRS's own function, and a test runs their
+`evaluation.py` on our predictions to check that the numbers match.
+
+**CLRS-30 test score** (% of nodes with exactly the right parent, mean ± standard deviation
+over seeds; published numbers from each paper's per-algorithm table):
+
+| Model | Source | BFS | Bellman-Ford |
+| --- | --- | --- | --- |
+| **Ours** (MPNN, max, with hints) | this repo, 3 seeds | **100.00 ± 0.00** | **94.87 ± 1.16** |
+| Deep Sets | Veličković et al. 2022, Table 2 | 98.63 ± 0.38 | 51.33 ± 0.85 |
+| GAT | Veličković et al. 2022, Table 2 | 99.04 ± 0.21 | 87.91 ± 1.19 |
+| Memnet | Veličković et al. 2022, Table 2 | 43.34 ± 0.04 | 40.04 ± 1.46 |
+| MPNN | Veličković et al. 2022, Table 2 | 99.89 ± 0.05 | 92.01 ± 0.28 |
+| PGN | Veličković et al. 2022, Table 2 | 99.63 ± 0.29 | 92.99 ± 0.34 |
+| Triplet-GMPNN | Ibarz et al. 2022, Table 2 | 99.73 ± 0.04 | 97.39 ± 0.19 |
+
+What this shows:
+
+- **BFS is solved.** All 3 seeds get every node of every test graph right, including the
+  exact tie-break. They reach 100% on the validation graphs by epoch 2-3.
+- **Bellman-Ford beats the original CLRS baselines but not the stronger Triplet-GMPNN.**
+  94.9% is above the CLRS paper's MPNN (92.0) and PGN (93.0), with no overlap, and below
+  Ibarz et al.'s Triplet-GMPNN (97.4). Triplet-GMPNN has a richer processor (messages
+  over triplets of nodes, gating), was tuned more, and in its paper trained on a larger,
+  more varied data stream, so being below it was expected. Our edge over the CLRS MPNN may
+  come from training rather than the architecture (the decaying learning rate lifted
+  Bellman-Ford in v2), but we haven't tested that here.
+- **Per node is high, per graph is low.** Only 5% of Bellman-Ford test graphs (seeds: 0%,
+  3% and 12.5%) are fully right: with 64 nodes, one or two wrong parents is enough to miss
+  one. Accuracy is 100% after the first step and slides to about 94% by the last (step 6-8),
+  so errors build up during the run, as in v1. The test graphs are also 4x denser than
+  training, which v3 showed is hard for Bellman-Ford on its own.
+- **CLRS's validation set is too small to pick a checkpoint well.** All 6 runs reach 100%
+  on the 32 validation graphs, so the choice among those epochs (BFS: the last, epoch 320;
+  Bellman-Ford: epochs 112, 141 and 152, by our "ties go to the later epoch" rule) is
+  partly arbitrary. That is a limit of the benchmark's setup, and it affects every model
+  trained on it.
+
+Full table with validation scores: [docs/v4/v4_table.md](docs/v4/v4_table.md).
+
+### Part B: BFS on SALSA-CLRS, sparse graphs up to 1,600 nodes
+
+**[SALSA-CLRS](https://github.com/jkminder/SALSA-CLRS)** (Minder et al., 2023) is a
+sparser, larger-scale version of CLRS. For BFS it trains on 10,000 connected ER graphs of
+4-16 nodes, and tests on ER, Watts–Strogatz (small-world rings) and Delaunay
+(planar meshes) graphs of 16 to 1,600 nodes. We trained 3 BFS seeds on its training set
+(the same model, 20 epochs), and also scored the 3 CLRS-trained BFS models above, without
+retraining. The score is node accuracy (exact parent):
+
+| Test set | Ours, trained on SALSA | Ours, trained on CLRS-30 | RecGNN (SALSA paper, Table 1) |
+| --- | --- | --- | --- |
+| ER, n = 160 | 99.2 ± 0.6 | 99.4 ± 0.2 | 99.5 |
+| ER, n = 1,600 | 98.3 ± 0.9 | 98.8 ± 0.1 | 99.2 |
+| Watts–Strogatz, n = 160 | 87.9 ± 2.1 | 86.6 ± 2.0 | 94.2 |
+| Watts–Strogatz, n = 1,600 | 79.2 ± 1.6 | 78.8 ± 0.6 | 82.1 |
+| Delaunay, n = 160 | 95.3 ± 4.4 | 96.3 ± 1.9 | 92.0 |
+| Delaunay, n = 800 | 80.4 ± 9.8 | 82.8 ± 9.3 | 67.1 |
+| Delaunay, n = 1,600 | 69.9 ± 13.8 | 77.6 ± 8.9 | 55.6 |
+
+![BFS node accuracy vs size on SALSA-CLRS's three graph families](docs/v4/v4_salsa.png)
+
+What this shows:
+
+- **On large Delaunay graphs we are well ahead of the published baselines,** by 13-22
+  points at 800-1,600 nodes. These are the graphs that need the most BFS rounds (about 23
+  at n = 1,600, against at most 4 in training).
+- **On ER we match them, and on Watts–Strogatz we are behind RecGNN,** by about 6 points
+  at n = 160 and 3 at n = 1,600, while level with the paper's GIN and PGN baselines.
+- **Training on CLRS's dense graphs transfers as well as training on SALSA's sparse
+  ones.** The two training sets give the same scores within seed ranges everywhere.
+- **Almost no large graph is solved completely.** Graphs fully right fall to 0-4% from
+  160 nodes on Watts–Strogatz and Delaunay, and to 0-2% from 800 on ER. The SALSA paper
+  reports the same pattern.
+- **Seeds disagree a lot on large Delaunay graphs** (56% to 88% at n = 1,600). The paper's
+  spread there is just as wide (±10-16).
+
+Caveats: SALSA's models were trained *without* hints and ours with them. For sets of 800
+and 1,600 nodes we score the first 200 of the 1,000 graphs (still over 160,000 nodes per
+set), because our data keeps every BFS step. The paper uses 5 seeds, we use 3. Full table
+with graph accuracy and all three published baselines:
+[docs/v4/v4_salsa_table.md](docs/v4/v4_salsa_table.md).
+
+Runs: 6 CLRS runs of 6-8 min and 3 SALSA runs of about 4 min on a Colab L4. Results are in
+`results/v4/` and `results/v4_salsa/`, training logs in `results/v4_logs/`. Reproduce with
+`notebooks/04_clrs_v4.ipynb`, or:
+
+```bash
+python -m nar.clrs_data --out data/clrs                 # official CLRS-30 data (86 MB)
+python -m nar.sweep --config configs/sweep_v4.yaml --out runs/v4
+python -m nar.evaluate run --run runs/v4/bfs__std__s* --data data/clrs --splits val test \
+    --out results/v4/bfs.json                           # and the same for bellman_ford
+python -m nar.clrs_report results/v4/bfs.json results/v4/bellman_ford.json --out docs/v4/v4_table.md
+python -m nar.salsa_data --out data/salsa               # part B: SALSA-CLRS BFS data
+python -m nar.sweep --config configs/sweep_v4_salsa.yaml --out runs/v4
+python -m nar.shift evaluate --runs runs/v4 --data data/salsa --out results/v4_salsa --variants salsa std
+python -m nar.salsa_report --results results/v4_salsa --out docs/v4
+```
+
 ## Layout
 
 ```
@@ -385,6 +511,6 @@ configs/v3.yaml            the 19 v3 test sets; v3_mixed.yaml, sweep_v3.yaml: pa
 configs/sweep_v4.yaml      v4: the v2 max model on CLRS-30, 2 algorithms x 3 seeds
 configs/sweep_v4_salsa.yaml  v4 (optional): the same model trained on SALSA-CLRS, BFS x 3 seeds
 notebooks/                 00_explore_data, 01_train_v1, 02_sweep_v2, 03_shift_v3, 04_clrs_v4
-results/                   v1, v2 and v3 metrics and training logs
+results/                   v1-v4 metrics and training logs
 tests/                     checked against NetworkX
 ```

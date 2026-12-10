@@ -1,0 +1,162 @@
+{
+  "algo": "bfs",
+  "data": "data/clrs",
+  "runs": {
+    "runs/v4/bfs__std__s0": {
+      "val": {
+        "graphs": 32,
+        "nodes": 512,
+        "n_mean": 16.0,
+        "parent_acc": 1.0,
+        "v0_parent_acc": 1.0,
+        "graph_exact": 1.0,
+        "clrs_score": 1.0,
+        "reached_parent_acc": 1.0,
+        "unreached_parent_acc": 1.0,
+        "unreached_share": 0.025390625,
+        "per_step_parent_acc": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_step_reached_acc": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "test": {
+        "graphs": 32,
+        "nodes": 2048,
+        "n_mean": 64.0,
+        "parent_acc": 1.0,
+        "v0_parent_acc": 1.0,
+        "graph_exact": 1.0,
+        "clrs_score": 1.0,
+        "reached_parent_acc": 1.0,
+        "unreached_parent_acc": null,
+        "unreached_share": 0.0,
+        "per_step_parent_acc": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_step_reached_acc": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "runs/v4/bfs__std__s1": {
+      "val": {
+        "graphs": 32,
+        "nodes": 512,
+        "n_mean": 16.0,
+        "parent_acc": 1.0,
+        "v0_parent_acc": 1.0,
+        "graph_exact": 1.0,
+        "clrs_score": 1.0,
+        "reached_parent_acc": 1.0,
+        "unreached_parent_acc": 1.0,
+        "unreached_share": 0.025390625,
+        "per_step_parent_acc": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_step_reached_acc": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "test": {
+        "graphs": 32,
+        "nodes": 2048,
+        "n_mean": 64.0,
+        "parent_acc": 1.0,
+        "v0_parent_acc": 1.0,
+        "graph_exact": 1.0,
+        "clrs_score": 1.0,
+        "reached_parent_acc": 1.0,
+        "unreached_parent_acc": null,
+        "unreached_share": 0.0,
+        "per_step_parent_acc": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_step_reached_acc": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "runs/v4/bfs__std__s2": {
+      "val": {
+        "graphs": 32,
+        "nodes": 512,
+        "n_mean": 16.0,
+        "parent_acc": 1.0,
+        "v0_parent_acc": 1.0,
+        "graph_exact": 1.0,
+        "clrs_score": 1.0,
+        "reached_parent_acc": 1.0,
+        "unreached_parent_acc": 1.0,
+        "unreached_share": 0.025390625,
+        "per_step_parent_acc": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_step_reached_acc": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "test": {
+        "graphs": 32,
+        "nodes": 2048,
+        "n_mean": 64.0,
+        "parent_acc": 1.0,
+        "v0_parent_acc": 1.0,
+        "graph_exact": 1.0,
+        "clrs_score": 1.0,
+        "reached_parent_acc": 1.0,
+        "unreached_parent_acc": null,
+        "unreached_share": 0.0,
+        "per_step_parent_acc": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_step_reached_acc": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    }
+  }
+}

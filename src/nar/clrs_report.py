@@ -24,7 +24,7 @@ ALGOS = ("bfs", "bellman_ford")
 ALGO_NAMES = {"bfs": "BFS", "bellman_ford": "Bellman-Ford"}
 
 # Test score (n = 64) in %, mean ± std over seeds, as (BFS, Bellman-Ford).
-# NOT YET CHECKED BY EYE against the papers' PDFs: do that before quoting them (v4 Task 8).
+# Checked by eye against both papers' PDFs on 10 Dec 2026.
 CLRS_PAPER = "Veličković et al. 2022, Table 2 (Appendix C)"
 IBARZ = "Ibarz et al. 2022, Table 2 (Appendix A)"
 PUBLISHED = [
