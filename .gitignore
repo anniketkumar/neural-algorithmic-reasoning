@@ -16,3 +16,4 @@ venv/
 
 # Notebooks
 .ipynb_checkpoints/
+_site/
