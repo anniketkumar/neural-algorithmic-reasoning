@@ -103,3 +103,16 @@ def test_v4_sweep_is_v2_max_on_clrs_with_clrs_steps():
         assert cfg["data"] == "data/clrs" and cfg["valid_parents"] == "exact"
         # CLRS trains for 10,000 steps of 32 graphs; 1,000 graphs give 32 batches/epoch.
         assert cfg["epochs"] * -(-1000 // cfg["batch_size"]) >= 10_000
+
+
+def test_v4_salsa_sweep_is_bfs_only_on_salsa_data():
+    with open("configs/sweep_v4_salsa.yaml") as f:
+        runs = dict(expand(yaml.safe_load(f)))
+    with open("configs/sweep_v4.yaml") as f:
+        std = dict(expand(yaml.safe_load(f)))
+    assert sorted(runs) == [f"bfs__salsa__s{i}" for i in range(3)]
+    for name, cfg in runs.items():
+        ref = std[name.replace("salsa", "std")]
+        diff = {k for k in cfg if cfg[k] != ref[k]} - {"variant"}
+        assert diff == {"data", "epochs"}, name
+        assert cfg["data"] == "data/salsa" and cfg["valid_parents"] == "exact"

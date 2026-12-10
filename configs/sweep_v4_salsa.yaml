@@ -1,0 +1,21 @@
+# v4 part B (optional): BFS on SALSA-CLRS, sparse graphs of up to 1,600 nodes.
+#   python -m nar.salsa_data --out data/salsa      # SALSA's bfs.zip, converted
+#   python -m nar.sweep --config configs/sweep_v4_salsa.yaml --out runs/v4 --dry-run
+#   python -m nar.shift evaluate --runs runs/v4 --data data/salsa --out results/v4_salsa \
+#       --variants salsa std
+#   python -m nar.salsa_report --results results/v4_salsa --out docs/v4
+# The same model as sweep_v4.yaml's std runs, trained on SALSA's 10,000 training graphs
+# (connected ER, n 4-16, p between ln n / n and 3 ln n / n) and picking its checkpoint on
+# SALSA's 1,000 validation graphs. SALSA has no Bellman-Ford, so BFS only. 20 epochs of
+# 313 batches (our usual budget) is about 6,300 steps. The std BFS runs, trained on
+# CLRS-30's denser graphs, are scored on the same test sets for comparison.
+base: configs/train_v1.yaml
+common:
+  data: data/salsa
+  lr_schedule: cosine
+  valid_parents: exact
+  epochs: 20
+algorithms: [bfs]
+seeds: [0, 1, 2]
+variants:
+  salsa: {aggr: max}

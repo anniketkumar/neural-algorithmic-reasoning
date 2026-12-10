@@ -102,8 +102,13 @@ def evaluate(
     runs_dir, out = Path(runs_dir), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     splits = splits or dataset_splits(data)
+    have = json.loads((Path(data) / "manifest.json").read_text())["config"]["algorithms"]
     runs = sorted(
-        p for p in runs_dir.iterdir() if (p / DONE).exists() and parse_name(p.name)[1] in variants
+        p
+        for p in runs_dir.iterdir()
+        if (p / DONE).exists()
+        and parse_name(p.name)[1] in variants
+        and parse_name(p.name)[0] in have  # e.g. no Bellman-Ford runs on BFS-only data
     )
     device = pick_device()
     datasets: dict[tuple[str, str, str], NARDataset] = {}
